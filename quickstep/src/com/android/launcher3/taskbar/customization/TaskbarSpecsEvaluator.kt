@@ -16,8 +16,10 @@
 
 package com.android.launcher3.taskbar.customization
 
+import com.android.launcher3.R
 import com.android.launcher3.taskbar.TaskbarActivityContext
 import com.android.launcher3.taskbar.TaskbarPopupController
+import kotlin.math.roundToInt
 
 /** Evaluates the taskbar specs based on the taskbar grid size and the taskbar icon size. */
 class TaskbarSpecsEvaluator(
@@ -26,10 +28,18 @@ class TaskbarSpecsEvaluator(
     numRows: Int = taskbarActivityContext.deviceProfile.inv.numRows,
     numColumns: Int = taskbarActivityContext.deviceProfile.inv.numColumns,
 ) {
+    private val configuredTransientIconSize: TaskbarIconSize
+        get() {
+            val res = taskbarActivityContext.resources
+            val dp = (res.getDimension(R.dimen.transient_taskbar_icon_size) /
+                res.displayMetrics.density).roundToInt()
+            return if (dp > 0) TaskbarIconSize(dp) else TaskbarIconSpecs.defaultTransientIconSize
+        }
+
     val taskbarIconSize: TaskbarIconSize
         get() =
             if (taskbarFeatureEvaluator.supportsTransitionToTransientTaskbar)
-                TaskbarIconSpecs.defaultTransientIconSize
+                configuredTransientIconSize
             else TaskbarIconSpecs.defaultPersistentIconSize
 
     /**
@@ -65,7 +75,7 @@ class TaskbarSpecsEvaluator(
         if (taskbarActivityContext.isPinnedTaskbar || taskbarActivityContext.isThreeButtonNav) {
             TaskbarIconSpecs.defaultPersistentIconSize
         } else {
-            TaskbarIconSpecs.defaultTransientIconSize
+            taskbarIconSize
         }
 
     val taskbarIconPadding: Float = (taskbarIconTouchSize - defaultIconSize.size.toFloat()) / 2.0f

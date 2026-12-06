@@ -136,6 +136,7 @@ public class DeviceProfile {
 
     // Taskbar
     private TaskbarProfile mTaskbarProfile;
+    private final boolean mIsTaskbarEnabled;
 
     /** Used only as an alternative to mocking when null values cannot be used. */
     @VisibleForTesting
@@ -178,6 +179,7 @@ public class DeviceProfile {
         mHotseatProfile = new HotseatProfile(false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                 0, 0, 0, 0, 0, false);
         mTaskbarProfile = new TaskbarProfile(0, 0, 0, 0, 0, false, false, false);
+        mIsTaskbarEnabled = false;
         mFolderProfile = new FolderProfile(0, 0, 0, 0, 0, new Point(), 0, 0, 0, 0, 0, 0, 0, 0, 0,
                 0);
         inv = null;
@@ -229,6 +231,7 @@ public class DeviceProfile {
                         ? Configuration.ORIENTATION_LANDSCAPE
                         : Configuration.ORIENTATION_PORTRAIT,
                 mDeviceProperties.createWindowBounds());
+        mIsTaskbarEnabled = SettingsCache.INSTANCE.get(context).getValue(ENABLE_TASKBAR);
 
         final Resources res = context.getResources();
 
@@ -1066,9 +1069,13 @@ public class DeviceProfile {
         }
     }
 
+    public boolean isTaskbarEnabled() {
+        return mIsTaskbarEnabled;
+    }
+
     /** Returns the number of pixels required below OverviewActions. */
     public int getOverviewActionsClaimedSpaceBelow() {
-        return mDeviceProperties.getTaskbarConfiguration().isTaskbarPresent()
+        return mDeviceProperties.getTaskbarConfiguration().isTaskbarPresent() && mIsTaskbarEnabled
                 ? getTaskbarProfile().getTransientTaskbarClaimedSpace()
                 : mDeviceProperties.getInsets().bottom;
     }

@@ -121,8 +121,12 @@ public class OverviewState extends LauncherState {
         boolean showFloatingSearch;
         DeviceProfile dp = launcherUiState.getDeviceProfileRef().getValue();
         if (dp.getDeviceProperties().isPhone()) {
-            // Only show search in phone overview in portrait mode.
-            showFloatingSearch = !dp.getDeviceProperties().isLandscape();
+            boolean phoneTaskbarVisible =
+                    dp.getDeviceProperties().getTaskbarConfiguration().isTaskbarPresent()
+                            && dp.isTaskbarEnabled()
+                            && !isTaskbarStashed(dp);
+            // Only show search in phone overview in portrait mode when taskbar is not shown.
+            showFloatingSearch = !dp.getDeviceProperties().isLandscape() && !phoneTaskbarVisible;
         } else {
             // Only show search in tablet overview if taskbar is not visible.
             showFloatingSearch = !dp.getDeviceProperties()
