@@ -307,6 +307,10 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
         availableWidth -= Math.max(
                 defaultEdgeMargin + (mShouldTryStartAlign ? 0 : spaceForBubbleBar),
                 mShouldTryStartAlign ? 0 : barEndOffset);
+        if (deviceProfile.getDeviceProperties().isPhone() && mActivityContext.isTransientTaskbar()) {
+            availableWidth -= 2 * getResources().getDimensionPixelSize(
+                    R.dimen.transient_taskbar_padding);
+        }
 
         // The space taken by an item icon used during layout.
         int iconSize = 2 * mItemMarginLeftRight + mIconTouchSize;
@@ -666,6 +670,17 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
         recentTasks = recentTasks.stream()
                 .filter(it -> it instanceof SingleTask || it instanceof SplitTask)
                 .toList();
+
+        if (mActivityContext.getDeviceProfile().getDeviceProperties().isPhone()
+                && mActivityContext.isTransientTaskbar()
+                && !TaskbarPopupController.canPinAppsOverflow()) {
+            int maxRecents = Math.max(
+                    0,
+                    mMaxNumIcons - hotseatItemInfos.length - NUM_ALWAYS_VISIBLE_TASKBAR_ICONS);
+            if (recentTasks.size() > maxRecents) {
+                recentTasks = recentTasks.subList(0, maxRecents);
+            }
+        }
 
         mNumbersOfTaskbarIconsOverflowing = Math.min(
                 (hotseatItemInfos.length + recentTasks.size() + NUM_ALWAYS_VISIBLE_TASKBAR_ICONS)
