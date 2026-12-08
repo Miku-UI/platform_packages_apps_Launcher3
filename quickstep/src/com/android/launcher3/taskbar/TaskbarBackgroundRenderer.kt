@@ -104,7 +104,10 @@ class TaskbarBackgroundRenderer(private val context: TaskbarActivityContext) {
 
         fullCornerRadius = context.cornerRadius.toFloat()
         cornerRadius = fullCornerRadius
-        if (!context.isInDesktopMode()) {
+
+        if (context.isDesktopFormFactor()) {
+            setCornerRoundness(0f)
+        } else if (!context.isInDesktopMode()) {
             setCornerRoundness(MAX_ROUNDNESS)
         }
     }

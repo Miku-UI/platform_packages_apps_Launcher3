@@ -27,7 +27,6 @@ import android.provider.BaseColumns
 import android.text.TextUtils
 import android.util.Log
 import androidx.annotation.VisibleForTesting
-import com.android.launcher3.Flags
 import com.android.launcher3.InvariantDeviceProfile
 import com.android.launcher3.LauncherModel
 import com.android.launcher3.LauncherPrefs
@@ -48,6 +47,7 @@ import com.android.launcher3.dagger.ApplicationContext
 import com.android.launcher3.icons.IconCache
 import com.android.launcher3.icons.cache.CacheLookupFlag
 import com.android.launcher3.logging.FileLog
+import com.android.launcher3.logging.KnownIssuesLogger
 import com.android.launcher3.model.data.AppInfo
 import com.android.launcher3.model.data.CollectionInfo
 import com.android.launcher3.model.data.FolderInfo
@@ -144,11 +144,7 @@ constructor(
         useLowResIcon: Boolean,
     ): IconRequestInfo<WorkspaceItemInfo> {
         val iconBlob =
-            if (
-                itemType == ITEM_TYPE_DEEP_SHORTCUT ||
-                    restoreFlag != 0 ||
-                    (wai.isInactiveArchive && Flags.restoreArchivedAppIconsFromDb())
-            )
+            if (itemType == ITEM_TYPE_DEEP_SHORTCUT || restoreFlag != 0 || wai.isInactiveArchive)
                 iconBlob
             else null
         return IconRequestInfo(
@@ -168,12 +164,17 @@ constructor(
         val info = WorkspaceItemInfo()
         info.user = user
         info.intent = intent
+        info.itemType = itemType
         info.title = ""
 
         // the fallback icon
         if (!loadIconFromDb(info)) {
             Log.d(TAG, "loadIconFromDb failed, getting from cache - intent=$intent")
             iconCache.getTitleAndIcon(info, CacheLookupFlag.DEFAULT_LOOKUP_FLAG)
+
+            if (info.bitmap.isLowRes) {
+                KnownIssuesLogger.logBlankIconRegression(info, restoreEventLogger)
+            }
         }
 
         if (hasRestoreFlag(WorkspaceItemInfo.FLAG_RESTORED_ICON) || isArchived) {
@@ -190,7 +191,6 @@ constructor(
         }
 
         info.contentDescription = iconCache.getUserBadgedLabel(info.title!!, info.user)
-        info.itemType = itemType
         info.status = restoreFlag
         if (isArchived)
             info.runtimeStatusFlags = info.runtimeStatusFlags or ItemInfoWithIcon.FLAG_ARCHIVED
@@ -257,9 +257,7 @@ constructor(
         info: WorkspaceItemInfo,
     ) {
         val isPreArchived =
-            Flags.enableSupportForArchiving() &&
-                Flags.restoreArchivedAppIconsFromDb() &&
-                info.isInactiveArchive &&
+            info.isInactiveArchive &&
                 LauncherPrefs.get(context).get(LauncherPrefs.IS_FIRST_LOAD_AFTER_RESTORE)
         val preArchivedIconNotFound = isPreArchived && !loadIconFromDb(info)
         if (preArchivedIconNotFound) {
@@ -296,10 +294,20 @@ constructor(
         )
 
     /** Marks the current item for removal */
-    fun markDeleted(reason: String?, @RestoreError errorType: String?) {
+    @JvmOverloads
+    fun markDeleted(
+        reason: String?,
+        @RestoreError errorType: String?,
+        isArchived: Boolean = false,
+    ) {
         FileLog.e(TAG, reason)
         itemsToRemove.add(id)
-        restoreEventLogger?.logSingleFavoritesItemRestoreFailed(itemType, errorType)
+        restoreEventLogger?.logSingleFavoritesItemRestoreFailed(
+            itemType,
+            errorType,
+            user,
+            isArchived = isArchived,
+        )
     }
 
     /**
@@ -417,7 +425,12 @@ constructor(
             }
             restoreEventLogger?.logSingleFavoritesItemRestored(info.itemType)
         } else if (info.id != ItemInfo.NO_ID) {
-            markDeleted("Item position overlap", RestoreError.OVERLAPPING_ITEM)
+            val isArchived = (info as? ItemInfoWithIcon)?.isArchived ?: false
+            markDeleted(
+                "Item position overlap",
+                RestoreError.OVERLAPPING_ITEM,
+                isArchived = isArchived,
+            )
         }
     }
 

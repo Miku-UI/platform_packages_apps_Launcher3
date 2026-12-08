@@ -17,17 +17,21 @@
 package com.android.launcher3.dagger
 
 import android.annotation.ElapsedRealtimeLong
+import android.app.ActivityTaskManager
 import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
 import android.uilatencystats.UiLatencyStatsManager
 import android.view.CrossWindowBlurListeners
+import android.view.SurfaceControl
 import com.android.app.displaylib.PerDisplayRepository
 import com.android.extensions.computercontrol.ComputerControlExtensions
 import com.android.internal.R
 import com.android.internal.policy.DesktopModeCompatPolicy
 import com.android.internal.util.LatencyTracker
 import com.android.launcher3.AbstractFloatingViewHelper
+import com.android.launcher3.DeviceProfile
+import com.android.launcher3.Flags
 import com.android.launcher3.Flags.enableSystemDrag
 import com.android.launcher3.Launcher
 import com.android.launcher3.automation.AutomationRepository
@@ -49,18 +53,25 @@ import com.android.launcher3.logging.StatsLogManager.StatsImpressionLogger
 import com.android.launcher3.logging.StatsLogManager.StatsLatencyLogger
 import com.android.launcher3.logging.StatsLogManager.StatsLogger
 import com.android.launcher3.model.WellbeingModel
+import com.android.launcher3.popup.BubblePopupDataMapper
+import com.android.launcher3.popup.PinToTaskbarShortcut
+import com.android.launcher3.popup.PopupDataMapper
+import com.android.launcher3.popup.PopupDataRepository.Companion.ICON_POPUP_DATA_MAPPER
+import com.android.launcher3.popup.WellbeingPopupDataMapper
 import com.android.launcher3.qsb.QsbAppWidgetHost
-import com.android.launcher3.qsb.QuickstepQsbHostImpl
+import com.android.launcher3.qsb.SearchRoleApi
+import com.android.launcher3.qsb.SearchRoleApiImpl
+import com.android.launcher3.qsb.SecureSettingsRoleApiImpl
 import com.android.launcher3.secondarydisplay.SecondaryDisplayDelegate
 import com.android.launcher3.secondarydisplay.SecondaryDisplayQuickstepDelegateImpl
+import com.android.launcher3.splitscreen.SplitShortcut
 import com.android.launcher3.taskbar.TaskbarManagerImpl
 import com.android.launcher3.testing.TestInformationHandler
-import com.android.launcher3.uioverrides.QuickstepProvidersUpdateDispatcher
-import com.android.launcher3.uioverrides.QuickstepWidgetHolder.QuickstepWidgetHolderFactory
 import com.android.launcher3.uioverrides.SystemApiWrapper
 import com.android.launcher3.uioverrides.plugins.PluginManagerWrapperImpl
 import com.android.launcher3.util.ApiWrapper
 import com.android.launcher3.util.BlurBackgroundHelper
+import com.android.launcher3.util.ContextTracker
 import com.android.launcher3.util.DaggerSingletonTracker
 import com.android.launcher3.util.Executors.IMMEDIATE_EXECUTOR
 import com.android.launcher3.util.InstantAppResolver
@@ -68,12 +79,10 @@ import com.android.launcher3.util.ListenableRef
 import com.android.launcher3.util.MutableListenableRef
 import com.android.launcher3.util.PluginManagerWrapper
 import com.android.launcher3.util.QuickstepBackgroundBlurHelper
-import com.android.launcher3.util.WindowBlurState.WINDOW_BLUR_STATE
+import com.android.launcher3.util.WindowBlurStateConstants
 import com.android.launcher3.util.window.RefreshRateTracker
 import com.android.launcher3.util.window.WindowManagerProxy
 import com.android.launcher3.views.ActivityContext
-import com.android.launcher3.widget.LauncherWidgetHolder.WidgetHolderFactory
-import com.android.launcher3.widget.ProvidersUpdateDispatcher
 import com.android.quickstep.AspectRatioSystemShortcut
 import com.android.quickstep.AutomationRepositoryImpl
 import com.android.quickstep.DesktopShortcut
@@ -99,9 +108,9 @@ import dagger.Module
 import dagger.Provides
 import dagger.multibindings.ElementsIntoSet
 import dagger.multibindings.IntoSet
-import java.io.File
 import java.util.function.Consumer
 import javax.inject.Named
+import javax.inject.Provider
 
 private object Modules {}
 
@@ -116,26 +125,40 @@ abstract class WindowManagerProxyModule {
             SystemDragModule::class,
             LauncherRecentsModule::class,
             PerDisplayScopedProviderModule::class,
+            PopupProvidersModule::class,
         ]
 )
 abstract class ActivityContextModule {
-    @Binds
-    abstract fun bindSecondaryDisplayDelegate(
-        impl: SecondaryDisplayQuickstepDelegateImpl
-    ): SecondaryDisplayDelegate
-
     @Binds
     abstract fun bindBackgroundBlurHelper(
         quickstepBackgroundBlurHelper: QuickstepBackgroundBlurHelper
     ): BlurBackgroundHelper
 
     companion object {
+        @Provides
+        @ActivityContextSingleton
+        fun provideSecondaryDisplayDelegate(
+            @DisplayId displayId: Int,
+            perDisplayComponentRepo: PerDisplayRepository<PerDisplayComponent>,
+            quickstepDelegateProvider: Provider<SecondaryDisplayQuickstepDelegateImpl>,
+        ): SecondaryDisplayDelegate {
+            val component = perDisplayComponentRepo[displayId]
+            return if (component != null) {
+                quickstepDelegateProvider.get()
+            } else {
+                SecondaryDisplayDelegate()
+            }
+        }
+
         @JvmStatic
         @Provides
         @ActivityContextSingleton
         @DisplayId
         fun provideDisplayId(activityContext: ActivityContext): Int =
             activityContext.asContext().displayId
+
+        @Provides
+        fun provideDeviceProfile(context: ActivityContext): DeviceProfile = context.deviceProfile
     }
 }
 
@@ -174,23 +197,11 @@ abstract class ApiWrapperModule {
     companion object {
         @Provides
         @LauncherAppSingleton
-        fun provideRecentsWindowContextRepo(
+        fun provideRecentsSurfaceContextRepo(
             repositoryFactory: PerDisplayComponentRepository.Factory<Context>
         ): PerDisplayRepository<Context> =
             repositoryFactory.create("WindowContext", PerDisplayComponent::getWindowContext)
     }
-}
-
-@Module
-abstract class WidgetModule {
-
-    @Binds
-    abstract fun bindWidgetHolderFactory(factor: QuickstepWidgetHolderFactory): WidgetHolderFactory
-
-    @Binds
-    abstract fun bindUpdateDispatcher(
-        dispatcher: QuickstepProvidersUpdateDispatcher
-    ): ProvidersUpdateDispatcher
 }
 
 @Module
@@ -210,6 +221,9 @@ object StaticObjectModule {
     @Provides
     fun provideActivityManagerWrapper(): ActivityManagerWrapper =
         ActivityManagerWrapper.getInstance()
+
+    @Provides
+    fun provideActivityTaskManager(): ActivityTaskManager = ActivityTaskManager.getInstance()
 
     @Provides
     @JvmStatic
@@ -242,7 +256,7 @@ object StaticObjectModule {
     @Provides
     @JvmStatic
     @LauncherAppSingleton
-    @Named(WINDOW_BLUR_STATE)
+    @Named(WindowBlurStateConstants.WINDOW_BLUR_STATE)
     fun provideWindowBlurState(lifecycle: DaggerSingletonTracker): ListenableRef<Boolean> {
         val blurListeners = CrossWindowBlurListeners.getInstance()
         val value = MutableListenableRef(blurListeners.isCrossWindowBlurEnabled)
@@ -261,7 +275,8 @@ object StaticObjectModule {
     @JvmStatic
     fun provideComputerControlExtensions(
         @ApplicationContext context: Context
-    ): ComputerControlExtensions? = ComputerControlExtensions.getInstance(context)
+    ): ComputerControlExtensions? =
+        ComputerControlExtensions.getInstance(context, ComputerControlExtensions.getVersion())
 
     @Provides
     fun provideUiLatencyStatsManager(@ApplicationContext context: Context): UiLatencyStatsManager? =
@@ -275,7 +290,18 @@ object StaticObjectModule {
     fun provideLatencyTracker(@ApplicationContext context: Context): LatencyTracker =
         LatencyTracker.getInstance(context)
 
-    @Provides fun provideQsbAppWidgetHost(): QsbAppWidgetHost = QuickstepQsbHostImpl.instance
+    @Provides
+    fun provideActivityTracker(): ContextTracker.ActivityTracker<Launcher> =
+        Launcher.ACTIVITY_TRACKER
+
+    @Provides fun provideQsbAppWidgetHost(): QsbAppWidgetHost = QsbAppWidgetHost
+
+    @Provides
+    @LauncherAppSingleton
+    fun provideSearchRoleApi(
+        legacyImpl: Provider<SecureSettingsRoleApiImpl>,
+        impl: Provider<SearchRoleApiImpl>,
+    ): SearchRoleApi = if (Flags.useSearchRoleForOse()) impl.get() else legacyImpl.get()
 }
 
 @Module
@@ -288,7 +314,7 @@ object SystemDragModule {
     ): SystemDragController =
         // TODO(b/456787959): Fix drop targets and enable for other contexts.
         if (enableSystemDrag() && context is Launcher) {
-            factory.create(HomeScreenFilesUtils.isFeatureEnabled)
+            factory.create(HomeScreenFilesUtils.isFeatureEnabled, { SurfaceControl.Transaction() })
         } else {
             SystemDragControllerStub()
         }
@@ -308,7 +334,7 @@ interface HomeScreenFilesModule {
         fun provideHomeScreenFilesProvider(
             factory: HomeScreenFilesMediaStoreProvider.Factory
         ): HomeScreenFilesProvider =
-            if (HomeScreenFilesUtils.isFeatureEnabled) factory.create(::File)
+            if (HomeScreenFilesUtils.isFeatureEnabled) factory.create()
             else HomeScreenFilesNoOpProvider()
     }
 }
@@ -366,4 +392,43 @@ object TaskOverlayModule {
 @Module
 interface AutomationModule {
     @Binds fun bindAutomatedRepository(impl: AutomationRepositoryImpl): AutomationRepository
+}
+
+@Module
+object PopupProvidersModule {
+
+    @Provides
+    @JvmStatic
+    @IntoSet
+    @Named(ICON_POPUP_DATA_MAPPER)
+    fun bubbleSource(bubbleMapper: BubblePopupDataMapper): PopupDataMapper = bubbleMapper
+
+    @Provides
+    @JvmStatic
+    @IntoSet
+    @Named(ICON_POPUP_DATA_MAPPER)
+    fun pinToTaskbarSource(pinToTaskbar: PinToTaskbarShortcut): PopupDataMapper = pinToTaskbar
+
+    @Provides
+    @JvmStatic
+    @IntoSet
+    @Named(ICON_POPUP_DATA_MAPPER)
+    fun wellbeingSource(wellbeing: WellbeingPopupDataMapper): PopupDataMapper = wellbeing
+
+    @Provides
+    @JvmStatic
+    @IntoSet
+    @Named(ICON_POPUP_DATA_MAPPER)
+    fun splitScreenSource(splitShortcut: SplitShortcut): PopupDataMapper = splitShortcut
+}
+
+@Module
+object RecentsModelModule {
+    @Provides
+    @LauncherAppSingleton
+    @Named("taskDescriptionAllowlist")
+    fun provideTaskDescriptionAllowlist(@ApplicationContext context: Context): Set<String> =
+        context.resources
+            .getStringArray(com.android.launcher3.R.array.config_taskDescriptionAllowlist)
+            .toSet()
 }

@@ -50,13 +50,16 @@ import com.android.launcher3.model.GridSizeMigrationDBController.needsToMigrate
 import com.android.launcher3.pm.UserCache
 import com.android.launcher3.provider.LauncherDbUtils.SQLiteTransaction
 import com.android.launcher3.provider.LauncherDbUtils.tableExists
-import com.android.launcher3.provider.RestoreDbTask
 import com.android.launcher3.provider.RestoreDbTask.Companion.sendMetricsForFailedMigration
+import com.android.launcher3.provider.RestoreDbTaskHandler
 import com.android.launcher3.util.SQLiteTable
 import com.android.launcher3.util.WriteProtectedSQLiteTable
 import com.android.launcher3.widget.LauncherWidgetHolder
 import javax.inject.Inject
 import javax.inject.Provider
+import kotlin.concurrent.Volatile
+import kotlinx.atomicfu.locks.reentrantLock
+import kotlinx.atomicfu.locks.withLock
 
 /**
  * Utility class which maintains an instance of Launcher database and provides utility methods
@@ -72,26 +75,41 @@ internal constructor(
     private val userCache: UserCache,
     private val layoutParserFactory: LayoutParserFactory,
     private val migrationLogicFactory: Provider<GridSizeMigrationLogic>,
+    private val restoreDbTaskHandler: RestoreDbTaskHandler,
 ) {
 
-    private lateinit var openHelper: DatabaseHelper
+    @Volatile private var _openHelper: DatabaseHelper? = null
+    private val lock = reentrantLock()
 
     val databaseName: String
-        @Synchronized
+        get() = openHelper.databaseName
+
+    private var openHelper: DatabaseHelper
         get() {
-            createDbIfNotExists()
-            return openHelper.databaseName
+            var helper = _openHelper
+            if (helper == null) {
+                lock.withLock {
+                    helper = _openHelper
+                    if (helper == null) {
+                        // Initialize the restore task before opening the DB
+                        val restoreTask = restoreDbTaskHandler.create()
+                        helper = openActiveStoreLocked()
+                        _openHelper = helper
+                        restoreTask.accept(this)
+                    }
+                }
+            }
+            return helper!!
+        }
+        set(value) {
+            lock.withLock { _openHelper = value }
         }
 
-    @Synchronized
-    private fun createDbIfNotExists() {
-        if (!::openHelper.isInitialized) {
-            // Initialize the restore task before opening the DB
-            val restoreTask = RestoreDbTask.createRestoreTask(context)
-            openHelper = openActiveStoreLocked()
-            restoreTask.accept(this)
-        }
-    }
+    private val safeDbName: String
+        get() = prefs.get(LauncherPrefs.DB_FILE).ifEmpty { idp.dbFile }
+
+    private val safeDbPath: String
+        get() = context.getDatabasePath(safeDbName).absolutePath
 
     private fun gridDbFile(): String = prefs.get(LauncherPrefs.DB_FILE).ifEmpty { idp.dbFile }
 
@@ -126,64 +144,65 @@ internal constructor(
     @Synchronized
     @WorkerThread
     fun switchActiveStore() {
-        createDbIfNotExists()
-        val target = resolveActiveDbFile()
-        if (openHelper.databaseName == target) {
-            return
-        }
-        if (
-            WorkspaceFreeMode.isEnabled(context) &&
-                !WorkspaceFreeMode.storeExists(context, target)
-        ) {
-            try {
-                WorkspaceFreeMode.copyStore(context, openHelper.writableDatabase, target)
-            } catch (e: Exception) {
-                FileLog.e(TAG, "Failed to copy free-layout store", e)
+        lock.withLock {
+            val target = resolveActiveDbFile()
+            if (openHelper.databaseName == target) {
                 return
             }
+            if (
+                WorkspaceFreeMode.isEnabled(context) &&
+                    !WorkspaceFreeMode.storeExists(context, target)
+            ) {
+                try {
+                    WorkspaceFreeMode.copyStore(context, openHelper.writableDatabase, target)
+                } catch (e: Exception) {
+                    FileLog.e(TAG, "Failed to copy free-layout store", e)
+                    return
+                }
+            }
+            val oldHelper = openHelper
+            openHelper = createDatabaseHelper(forMigration = false, target)
+            if (openHelper !== oldHelper) {
+                oldHelper.close()
+            }
+            FileLog.d(TAG, "Switched launcher store to ${openHelper.databaseName}")
         }
-        val oldHelper = openHelper
-        openHelper = createDatabaseHelper(forMigration = false, target)
-        if (openHelper !== oldHelper) {
-            oldHelper.close()
-        }
-        FileLog.d(TAG, "Switched launcher store to ${openHelper.databaseName}")
     }
 
     /**
      * Deletes free-layout databases. The grid store is left in place. When free layout is on,
      * a new free store is copied from the grid store afterwards.
      */
-    @Synchronized
     @WorkerThread
     fun clearFreeStore() {
-        createDbIfNotExists()
-        val freeName = WorkspaceFreeMode.freeDbName(gridDbFile())
-        if (openHelper.databaseName == freeName) {
-            val gridHelper = createDatabaseHelper(forMigration = false, gridDbFile())
-            val oldHelper = openHelper
-            openHelper = gridHelper
-            if (oldHelper !== gridHelper) {
-                oldHelper.close()
+        lock.withLock {
+            val freeName = WorkspaceFreeMode.freeDbName(gridDbFile())
+            if (openHelper.databaseName == freeName) {
+                val gridHelper = createDatabaseHelper(forMigration = false, gridDbFile())
+                val oldHelper = openHelper
+                openHelper = gridHelper
+                if (oldHelper !== gridHelper) {
+                    oldHelper.close()
+                }
             }
-        }
-        val names = linkedSetOf(freeName)
-        val dir = context.getDatabasePath(freeName).parentFile
-        dir?.list()?.forEach { entry ->
-            if (entry.endsWith("_free.db")) {
-                names.add(entry)
+            val names = linkedSetOf(freeName)
+            val dir = context.getDatabasePath(freeName).parentFile
+            dir?.list()?.forEach { entry ->
+                if (entry.endsWith("_free.db")) {
+                    names.add(entry)
+                }
             }
-        }
-        for (name in names) {
-            if (name == openHelper.databaseName) {
-                continue
+            for (name in names) {
+                if (name == openHelper.databaseName) {
+                    continue
+                }
+                context.deleteDatabase(name)
             }
-            context.deleteDatabase(name)
+            if (WorkspaceFreeMode.isEnabled(context)) {
+                switchActiveStore()
+            }
+            FileLog.d(TAG, "Cleared free-layout store; open=${openHelper.databaseName}")
         }
-        if (WorkspaceFreeMode.isEnabled(context)) {
-            switchActiveStore()
-        }
-        FileLog.d(TAG, "Cleared free-layout store; open=${openHelper.databaseName}")
     }
 
     private fun createDatabaseHelper(forMigration: Boolean, dbFile: String): DatabaseHelper {
@@ -224,7 +243,6 @@ internal constructor(
     /** Refer [SQLiteDatabase.insert] */
     @WorkerThread
     fun insert(initialValues: ContentValues?): Int {
-        createDbIfNotExists()
         return openHelper.insertAndCheck(openHelper.writableDatabase, initialValues)
     }
 
@@ -241,7 +259,6 @@ internal constructor(
     /** Clears a previously set flag corresponding to empty db creation */
     @WorkerThread
     fun clearEmptyDbFlag() {
-        createDbIfNotExists()
         clearFlagEmptyDbCreated()
     }
 
@@ -251,14 +268,12 @@ internal constructor(
      */
     @VisibleForTesting
     fun updateMaxIdForTest(itemId: Int) {
-        createDbIfNotExists()
         openHelper.updateMaxId(itemId)
     }
 
     /** Generates an id to be used for new item in the favorites table */
     @WorkerThread
     fun generateNewItemId(): Int {
-        createDbIfNotExists()
         return openHelper.generateNewItemId()
     }
 
@@ -266,14 +281,12 @@ internal constructor(
     @get:WorkerThread
     val newScreenId: Int
         get() {
-            createDbIfNotExists()
             return openHelper.newScreenId
         }
 
     /** Creates an empty DB clearing all existing data */
     @WorkerThread
     fun createEmptyDB() {
-        createDbIfNotExists()
         openHelper.createEmptyDB(openHelper.writableDatabase)
         prefs.putSync(emptyDbCreatedKey.to(true))
     }
@@ -281,7 +294,6 @@ internal constructor(
     /** Removes any widget which are present in the framework, but not in out internal DB */
     @WorkerThread
     fun removeGhostWidgets() {
-        createDbIfNotExists()
         val extraValid =
             WorkspaceFreeMode.widgetIdsInStore(context, WorkspaceFreeMode.otherDbName(openHelper.databaseName))
         openHelper.removeGhostWidgets(openHelper.writableDatabase, extraValid)
@@ -290,7 +302,6 @@ internal constructor(
     /** Returns a new [SQLiteTransaction] */
     @WorkerThread
     fun newTransaction(): SQLiteTransaction {
-        createDbIfNotExists()
         return SQLiteTransaction(openHelper.writableDatabase)
     }
 
@@ -334,7 +345,6 @@ internal constructor(
         restoreEventLogger: LauncherRestoreEventLogger?,
         modelDelegate: ModelDelegate,
     ) {
-        createDbIfNotExists()
         if (shouldResetDb()) {
             resetLauncherDb(restoreEventLogger)
             return
@@ -394,13 +404,11 @@ internal constructor(
     @Deprecated("Use [getTable] instead")
     val db: SQLiteDatabase
         get() {
-            createDbIfNotExists()
             return openHelper.writableDatabase
         }
 
     /** Returns the underlying [SQLiteTable] for making persistent model changes */
     fun getTable(): SQLiteTable {
-        createDbIfNotExists()
         return WriteProtectedSQLiteTable(openHelper.writableDatabase, TABLE_NAME)
     }
 
@@ -420,8 +428,6 @@ internal constructor(
     @WorkerThread
     @Synchronized
     fun loadDefaultFavoritesIfNecessary(): Boolean {
-        createDbIfNotExists()
-
         if (prefs.get(emptyDbCreatedKey)) {
             if (WorkspaceFreeMode.isFreeDb(openHelper.databaseName)) {
                 val count =

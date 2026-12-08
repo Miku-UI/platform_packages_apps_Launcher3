@@ -26,7 +26,6 @@ import android.view.MotionEvent
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import com.android.launcher3.BubbleTextView
-import com.android.launcher3.Flags
 import com.android.launcher3.FreeIconTransformHost
 import com.android.launcher3.Launcher
 import com.android.launcher3.WorkspaceFreeMode
@@ -41,7 +40,6 @@ import com.android.launcher3.model.data.ItemInfo
 import com.android.launcher3.popup.IconViewController
 import com.android.launcher3.popup.Poppable
 import com.android.launcher3.popup.PoppableType
-import com.android.launcher3.touch.CustomActionsListener
 import com.android.launcher3.touch.CustomEventsTouchHandler
 import com.android.launcher3.touch.CustomTouchDelegate
 import com.android.launcher3.touch.WorkspaceItemCustomActionsListener
@@ -81,9 +79,7 @@ class AppPairIcon :
     var container: Int = 0
         private set
 
-    // TODO(b/465247812): Remove this and overridden functions in favor of Kotlin interface
-    //  delegation, upon file conversion to Kotlin.
-    private val mCustomEventsTouchHandler =
+    override val customTouchHandler =
         CustomEventsTouchHandler(
             view = this,
             defaultTouchHandler = { motionEvent: MotionEvent? -> super.onTouchEvent(motionEvent) },
@@ -91,8 +87,17 @@ class AppPairIcon :
         )
 
     // Required for Reorderable -- handles translation and bouncing movements
-    private val mTranslateDelegate = MultiTranslateDelegate(this)
-    private var mScaleForReorderBounce = 1f
+    override val translateDelegate = MultiTranslateDelegate(this)
+    override var reorderBounceScale = 1f
+        set(value) {
+            field = value
+            val info = tag as? ItemInfo
+            if (info != null && WorkspaceFreeMode.hasIconTransform(info)) {
+                return
+            }
+            super.setScaleX(value)
+            super.setScaleY(value)
+        }
 
     constructor(context: Context, attrs: AttributeSet?) : super(context, attrs)
 
@@ -168,27 +173,6 @@ class AppPairIcon :
 
     override fun getIconHeight(): Int {
         return iconDrawableArea.drawable.bounds.height()
-    }
-
-    // Required for Reorderable
-    override fun getTranslateDelegate(): MultiTranslateDelegate {
-        return mTranslateDelegate
-    }
-
-    // Required for Reorderable
-    override fun setReorderBounceScale(scale: Float) {
-        mScaleForReorderBounce = scale
-        val info = tag as? ItemInfo
-        if (info != null && WorkspaceFreeMode.hasIconTransform(info)) {
-            return
-        }
-        super.setScaleX(scale)
-        super.setScaleY(scale)
-    }
-
-    // Required for Reorderable
-    override fun getReorderBounceScale(): Float {
-        return mScaleForReorderBounce
     }
 
     /** Ensures that both app icons in the pair are loaded in high resolution. */
@@ -268,16 +252,6 @@ class AppPairIcon :
         return titleTextView.getFloatingViewTextAlpha()
     }
 
-    override fun onDelegateTouchEvent(event: MotionEvent): Boolean {
-        return mCustomEventsTouchHandler.onDelegateTouchEvent(event)
-    }
-
-    override var customActionsListener: CustomActionsListener?
-        get() = mCustomEventsTouchHandler.customActionsListener
-        set(customActionsListener) {
-            mCustomEventsTouchHandler.customActionsListener = customActionsListener
-        }
-
     companion object {
         private const val TAG = "AppPairIcon"
 
@@ -320,7 +294,7 @@ class AppPairIcon :
                 }
             val icon = inflater.inflate(resId, group, false) as AppPairIcon
 
-            if (Flags.enableFocusOutline() && activity is Launcher) {
+            if (activity is Launcher) {
                 icon.onFocusChangeListener = activity.focusHandler
                 icon.defaultFocusHighlightEnabled = false
             }

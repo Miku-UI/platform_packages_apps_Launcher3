@@ -16,6 +16,7 @@
 
 package com.android.launcher3.taskbar
 
+import android.view.Display
 import androidx.annotation.VisibleForTesting
 import com.android.launcher3.ActivityInteractor
 import com.android.launcher3.AsyncAnimatorPlaybackController
@@ -41,8 +42,12 @@ import javax.inject.Provider
  */
 @ThreadSafe
 @SysUIConnectionSingleton
-class TaskbarManagerImplWrapper @Inject constructor(implProvider: Provider<TaskbarManagerImpl>) :
-    TaskbarManager {
+class TaskbarManagerImplWrapper
+@Inject
+constructor(
+    implProvider: Provider<TaskbarManagerImpl>,
+    private val interactorFactory: RecentsViewContainerInteractor.Factory,
+) : TaskbarManager {
 
     private lateinit var impl: TaskbarManagerImpl
 
@@ -57,15 +62,17 @@ class TaskbarManagerImplWrapper @Inject constructor(implProvider: Provider<Taskb
     override fun setActivity(activity: StatefulActivity<*>) {
         getTaskbarUiThread().execute {
             impl.setActivityInteractor(
-                if (activity is QuickstepLauncher) LauncherInteractor(activity)
-                else ActivityInteractor(activity)
+                if (activity is QuickstepLauncher) LauncherInteractor(activity, interactorFactory)
+                else ActivityInteractor(activity, interactorFactory)
             )
         }
     }
 
     override fun setRecentsViewContainer(recentsViewContainer: RecentsViewContainer) {
         getTaskbarUiThread().execute {
-            impl.setRecentsViewContainerInteractor(recentsViewContainer)
+            impl.setRecentsViewContainerInteractor(
+                interactorFactory.create(displayId = null, recentsViewContainer)
+            )
         }
     }
 
@@ -143,6 +150,10 @@ class TaskbarManagerImplWrapper @Inject constructor(implProvider: Provider<Taskb
         getTaskbarUiThread().execute { impl.currentActivityContext?.toggleTaskbarStash() }
     }
 
+    override fun closeSystemDialogs(displayId: Int) {
+        getTaskbarUiThread().execute { impl.closeSystemDialogs(displayId) }
+    }
+
     override fun getStashedHandleViewController(): StashedHandleViewControllerProxy? {
         Preconditions.assertTaskbarUiThread()
         return impl.currentActivityContext?.controllers?.stashedHandleViewController?.let {
@@ -167,6 +178,13 @@ class TaskbarManagerImplWrapper @Inject constructor(implProvider: Provider<Taskb
             null
         }
     }
+
+    override fun getWeakTaskbarProvider(): TaskbarIconPositionLocator.TaskbarProvider? =
+        if (::impl.isInitialized) {
+            impl.weakTaskbarProvider
+        } else {
+            null
+        }
 
     override fun updateStashControllerLauncherStateFlag(displayId: Int, isVisible: Boolean) {
         getTaskbarUiThread().execute {
@@ -220,8 +238,14 @@ class TaskbarManagerImplWrapper @Inject constructor(implProvider: Provider<Taskb
 
     @VisibleForTesting
     override fun unstashTaskbarIfStashed(): Boolean =
+        unstashTaskbarIfStashed(Display.DEFAULT_DISPLAY)
+
+    @VisibleForTesting
+    override fun unstashTaskbarIfStashed(displayId: Int): Boolean =
         getTaskbarUiThread()
-            .submit<Boolean> { impl.currentActivityContext!!.unstashTaskbarIfStashed() }
+            .submit<Boolean> {
+                impl.getTaskbarForDisplay(displayId)?.unstashTaskbarIfStashed() ?: false
+            }
             .get()
 
     @VisibleForTesting

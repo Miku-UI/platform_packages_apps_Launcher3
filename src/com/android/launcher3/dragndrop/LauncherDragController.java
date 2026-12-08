@@ -29,6 +29,7 @@ import android.view.View;
 import android.view.ViewConfiguration;
 
 import androidx.annotation.Nullable;
+import androidx.annotation.VisibleForTesting;
 
 import com.android.launcher3.DropTarget;
 import com.android.launcher3.FreeModeTransformFrame;
@@ -215,7 +216,8 @@ public class LauncherDragController extends DragController {
     }
 
     @Override
-    protected void exitDrag() {
+    @VisibleForTesting(otherwise = VisibleForTesting.PROTECTED)
+    public void exitDrag() {
         if (!mIsInPreDrag && !mLauncher.isInState(EDIT_MODE)) {
             mLauncher.getStateManager().goToState(NORMAL, SPRING_LOADED_EXIT_DELAY);
         }
