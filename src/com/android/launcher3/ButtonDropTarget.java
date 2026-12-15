@@ -264,8 +264,7 @@ public abstract class ButtonDropTarget extends TextView
         };
 
         if (this instanceof DeleteDropTarget
-                && mActivityContext instanceof Launcher launcher
-                && launcher.animateDragViewRemoval(dragView, () -> {
+                && mLauncher.animateDragViewRemoval(dragView, () -> {
                     onAnimationEndRunnable.run();
                     dragLayer.clearAnimatedView();
                 })) {
