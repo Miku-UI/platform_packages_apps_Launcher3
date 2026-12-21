@@ -1422,7 +1422,7 @@ class TaskbarViewTest {
 
     @Test
     @DisableFlags(FLAG_ENABLE_OVERFLOW_BUTTON_FOR_TASKBAR_PINNED_ITEMS)
-    fun testUpdateItems_nonDesktopContainer_hotseatAndRecentsGreaterThanMax_hotseatTruncated() {
+    fun testUpdateItems_nonDesktopContainer_hotseatAndRecentsGreaterThanMax_recentsTruncatedFirst() {
         runOnTaskbarUiThreadSync {
             doReturn(false).whenever(desktopVisibilityController).isInDesktopMode(context.displayId)
         }
@@ -1430,12 +1430,13 @@ class TaskbarViewTest {
         runOnTaskbarUiThreadSync {
             taskbarView.updateItems(createHotseatItems(4), createRecents(2), emptyList())
         }
-        assertThat(taskbarView).hasIconTypes(ALL_APPS, *HOTSEAT * 3, DIVIDER, *RECENT * 2)
+        assertThat(taskbarView).hasIconTypes(ALL_APPS, *HOTSEAT * 4, DIVIDER, RECENT)
+        assertThat(taskbarView).hasRecentsOrder(startIndex = iconViews.size - 1, expectedIds = listOf(1))
     }
 
     @Test
     @DisableFlags(FLAG_ENABLE_OVERFLOW_BUTTON_FOR_TASKBAR_PINNED_ITEMS)
-    fun testUpdateItems_nonDesktopContainer_hotseatGreaterThanMaxWithRecents_hotseatTruncated() {
+    fun testUpdateItems_nonDesktopContainer_hotseatFitsWhenRecentsDropped_recentsTruncated() {
         runOnTaskbarUiThreadSync {
             doReturn(false).whenever(desktopVisibilityController).isInDesktopMode(context.displayId)
         }
@@ -1443,7 +1444,20 @@ class TaskbarViewTest {
         runOnTaskbarUiThreadSync {
             taskbarView.updateItems(createHotseatItems(4), createRecents(2), emptyList())
         }
-        assertThat(taskbarView).hasIconTypes(ALL_APPS, *HOTSEAT * 2, DIVIDER, *RECENT * 2)
+        assertThat(taskbarView).hasIconTypes(ALL_APPS, DIVIDER, *HOTSEAT * 4)
+    }
+
+    @Test
+    @DisableFlags(FLAG_ENABLE_OVERFLOW_BUTTON_FOR_TASKBAR_PINNED_ITEMS)
+    fun testUpdateItems_nonDesktopContainer_hotseatExceedsMaxAfterRecentsDropped_hotseatTruncated() {
+        runOnTaskbarUiThreadSync {
+            doReturn(false).whenever(desktopVisibilityController).isInDesktopMode(context.displayId)
+        }
+        limitAppIcons(3)
+        runOnTaskbarUiThreadSync {
+            taskbarView.updateItems(createHotseatItems(4), createRecents(2), emptyList())
+        }
+        assertThat(taskbarView).hasIconTypes(ALL_APPS, DIVIDER, *HOTSEAT * 3)
     }
 
     /** Returns the number of expected recents outside of the overflow based on [hotseatSize]. */

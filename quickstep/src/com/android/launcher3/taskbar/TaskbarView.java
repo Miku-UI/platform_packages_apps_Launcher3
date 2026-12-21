@@ -207,6 +207,7 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
     // Only used for edge of 3 button navigation mode, where we need to hide icons which go
     // beyond the bounds.
     private int mIgnoreTaskbarIconCount = 0;
+    private int mTrimmedRecentTaskCount = 0;
     /**
      * Whether the divider is between Hotseat icons and Recents,
      * instead of between All Apps button and Hotseat.
@@ -334,10 +335,11 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
         DeviceProfile deviceProfile = mActivityContext.getDeviceProfile();
         int availableWidth = deviceProfile.getDeviceProperties().getWidthPx();
         int barEndOffset = deviceProfile.getHotseatProfile().getBarEndOffset();
-        // inlineNavButtonsEndSpacing is the 3-button end inset. Centered gesture taskbar has no
-        // inline nav, so reserving it on both sides drops a hotseat icon on 4-column phones.
-        int defaultEdgeMargin = (barEndOffset == 0 && !mShouldTryStartAlign)
-                ? 0
+        // Phone gesture taskbar has no inline 3-button nav; reserve a compact screen-edge margin
+        // instead of the large-screen/3-button inlineNavButtonsEndSpacing inset.
+        int defaultEdgeMargin = (deviceProfile.getDeviceProperties().isPhone()
+                && barEndOffset == 0 && !mShouldTryStartAlign)
+                ? getResources().getDimensionPixelSize(R.dimen.taskbar_phone_edge_margin)
                 : getResources().getDimensionPixelSize(
                         deviceProfile.inv.inlineNavButtonsEndSpacing);
         int spaceForBubbleBar =
@@ -418,7 +420,8 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
         }
 
         // Should update if there is now room for icons that were previously excluded.
-        return mMaxNumIcons > oldMaxNumIcons && mIgnoreTaskbarIconCount > 0;
+        return mMaxNumIcons > oldMaxNumIcons
+                && (mIgnoreTaskbarIconCount > 0 || mTrimmedRecentTaskCount > 0);
     }
 
     /**
@@ -478,6 +481,9 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
         if (lp != null) {
             lp.width = dp.getHotseatProfile().getQsbWidth();
             lp.height = dp.getHotseatProfile().getQsbHeight();
+        }
+        if (mControllerCallbacks != null) {
+            mMaxNumIcons = calculateMaxNumIcons();
         }
     }
 
@@ -797,7 +803,9 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
         if (!hasRecentsOrHandoff && hotseatItemInfos.length == 0) {
             mTaskbarDividerContainer.setVisibility(GONE);
         }
-        mIdealNumIcons = mTaskbarIconContainersCoordinator.getNumberOfTaskbarItems();
+        mIdealNumIcons = mTaskbarIconContainersCoordinator.getNumberOfTaskbarItems()
+                + mIgnoreTaskbarIconCount
+                + mTrimmedRecentTaskCount;
     }
 
     private void addRemoteAppsButtonContainer() {
@@ -894,13 +902,30 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
                         || it instanceof DesktopTask)
                 .toList();
 
+        int fixedIcons = NUM_ALWAYS_VISIBLE_TASKBAR_ICONS + (mShowRemoteAppsButton ? 1 : 0);
+        int untrimmedRecentsCount = recentTasks.size();
+        if (!isRecentsOverflowEnabled() && !recentTasks.isEmpty()) {
+            int excess = hotseatItemInfos.length
+                    + recentTasks.size()
+                    + handoffSuggestions.size()
+                    + fixedIcons
+                    - mMaxNumIcons;
+            if (excess > 0) {
+                int keptRecents = Math.max(0, recentTasks.size() - excess);
+                recentTasks = keptRecents == 0
+                        ? Collections.emptyList()
+                        : recentTasks.subList(
+                                recentTasks.size() - keptRecents, recentTasks.size());
+            }
+        }
+        mTrimmedRecentTaskCount = untrimmedRecentsCount - recentTasks.size();
+
         mNumbersOfTaskbarIconsOverflowing =
             Math.max(0,
                 hotseatItemInfos.length
                 + recentTasks.size()
                 + handoffSuggestions.size()
-                + NUM_ALWAYS_VISIBLE_TASKBAR_ICONS
-                + (mShowRemoteAppsButton ? 1 : 0)
+                + fixedIcons
                 - mMaxNumIcons);
 
         mIgnoreTaskbarIconCount = getIgnoreCountForTaskbarIcons(
@@ -912,6 +937,14 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
             updateItemsWithIconContainers(hotseatItemInfos, recentTasks, handoffSuggestions,
                     forceUpdateHotseat);
             return;
+        }
+
+        if (!isRecentsOverflowEnabled()) {
+            mIdealNumIcons = (hotseatItemInfos.length == 0 && untrimmedRecentsCount == 0
+                    && handoffSuggestions.isEmpty())
+                    ? (1 + (mShowRemoteAppsButton ? 1 : 0))
+                    : (hotseatItemInfos.length + untrimmedRecentsCount
+                            + handoffSuggestions.size() + fixedIcons);
         }
 
         if (mNumStaticViews == 0) {
@@ -1020,14 +1053,15 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
         }
     }
 
-    /**
-     * Calculate how many icon we need to not show in Taskbar that are present in hotseat.
-     * Transient taskbar is a centered pill sized to its children, so hotseat icons are not dropped.
-     */
+    private boolean isRecentsOverflowEnabled() {
+        return ENABLE_TASKBAR_OVERFLOW.isTrue()
+                && mActivityContext.isTaskbarShowingDesktopTasks();
+    }
+
+    /** Calculate how many icon we need to not show in Taskbar that are present in hotseat. */
     private int getIgnoreCountForTaskbarIcons(
             int recentsIcons, int hotseatIcons, int handoffSuggestionsIcons) {
-        if (TaskbarPopupController.canPinAppsOverflow()
-                || mActivityContext.isTransientTaskbar()) {
+        if (TaskbarPopupController.canPinAppsOverflow()) {
             return 0;
         }
 
@@ -1039,7 +1073,7 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
         }
 
         int effectiveRecentIconsCount =
-                ENABLE_TASKBAR_OVERFLOW.isTrue() && mActivityContext.isTaskbarShowingDesktopTasks()
+                isRecentsOverflowEnabled()
                         ? Math.min(recentsIcons, 1)
                         : recentsIcons;
 
@@ -1226,9 +1260,7 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
 
     private void updateRecents(List<GroupTask> recentTasks, int hotseatSize) {
         traceBegin(TRACE_TAG_APP, "TaskbarView#updateRecents");
-        boolean supportsOverflow = ENABLE_TASKBAR_OVERFLOW.isTrue()
-                && mActivityContext.isTaskbarShowingDesktopTasks()
-                && recentTasks.size() > 1;
+        boolean supportsOverflow = isRecentsOverflowEnabled() && recentTasks.size() > 1;
         int overflowSize = 0;
         boolean hasOverflow = false;
         int indexOfIconInOverfow = 0;
