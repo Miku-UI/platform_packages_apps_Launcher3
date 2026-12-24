@@ -17,13 +17,8 @@
 package com.android.launcher3.deviceprofile
 
 import android.content.res.Resources
-import com.android.launcher3.Flags
 import com.android.launcher3.InvariantDeviceProfile
 import com.android.launcher3.R
-import com.android.launcher3.deviceprofile.parser.DeviceTypedMap.INDEX_DEFAULT
-import com.android.launcher3.deviceprofile.parser.DeviceTypedMap.INDEX_LANDSCAPE
-import com.android.launcher3.deviceprofile.parser.DeviceTypedMap.INDEX_TWO_PANEL_LANDSCAPE
-import com.android.launcher3.deviceprofile.parser.DeviceTypedMap.INDEX_TWO_PANEL_PORTRAIT
 import com.android.launcher3.responsive.CalculatedCellSpec
 import com.android.launcher3.responsive.CalculatedHotseatSpec
 import kotlin.math.max
@@ -90,38 +85,11 @@ data class HotseatProfileInitialValues(
             showQsbInHotseat: Boolean,
         ): HotseatProfileInitialValues {
 
-            val isQsbInline: Boolean
-            val qsbHeight: Int
-            val qsbShadowHeight: Int
-            var qsbSpace: Int
-            var minQsbMargin: Int
-
-            if (showQsbInHotseat || !Flags.enableFixedQsbAtBottom()) {
-                // For foldable (two panel), we inline the qsb if we have the screen open and we are
-                // in
-                // either Landscape or Portrait. This cal also be disabled in the device_profile.xml
-                val twoPanelCanInline =
-                    inv.inlineQsb[INDEX_TWO_PANEL_PORTRAIT] ||
-                        inv.inlineQsb[INDEX_TWO_PANEL_LANDSCAPE]
-                // In tablets we inline in both orientations but only if we have enough space in the
-                // QSB
-                val tabletInlineQsb = inv.inlineQsb[INDEX_DEFAULT] || inv.inlineQsb[INDEX_LANDSCAPE]
-
-                val canQsbInline =
-                    if (deviceProperties.isTwoPanels) twoPanelCanInline else tabletInlineQsb
-
-                qsbHeight = res.getDimensionPixelSize(R.dimen.qsb_widget_height)
-                isQsbInline = (inv.inlineQsb[typeIndex] && canQsbInline) || inv.isFixedLandscape
-                qsbShadowHeight = res.getDimensionPixelSize(R.dimen.qsb_shadow_height)
-                qsbSpace = responsiveHotseatSpec.hotseatQsbSpace
-                minQsbMargin = res.getDimensionPixelSize(R.dimen.min_qsb_margin)
-            } else {
-                qsbHeight = 0
-                isQsbInline = false
-                qsbShadowHeight = 0
-                qsbSpace = 0
-                minQsbMargin = 0
-            }
+            val isQsbInline = false
+            val qsbHeight = 0
+            val qsbShadowHeight = 0
+            var qsbSpace = 0
+            var minQsbMargin = 0
 
             val areNavButtonsInline =
                 deviceProperties.taskbarConfiguration.isTaskbarPresent &&

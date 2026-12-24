@@ -31,14 +31,10 @@ import android.util.Log
 import android.widget.Toast
 import androidx.annotation.VisibleForTesting
 import com.android.launcher3.BaseActivity
-import com.android.launcher3.Flags
 import com.android.launcher3.InvariantDeviceProfile
 import com.android.launcher3.InvariantDeviceProfile.OnIDPChangeListener
 import com.android.launcher3.LauncherConstants.ActivityCodes.REQUEST_RECONFIGURE_APPWIDGET
-import com.android.launcher3.LauncherPrefChangeListener
 import com.android.launcher3.LauncherPrefs
-import com.android.launcher3.LauncherPrefs.Companion.KEY_SHOW_QSB_ON_HOMESCREEN
-import com.android.launcher3.LauncherPrefs.Companion.SHOW_QSB_ON_HOMESCREEN
 import com.android.launcher3.R
 import com.android.launcher3.Utilities.allowBGLaunch
 import com.android.launcher3.dagger.ApplicationContext
@@ -90,21 +86,7 @@ constructor(
     private val executor = OSE_LOOPER
 
     init {
-        if (Flags.enableFixedQsbAtBottom()) {
-            // Update it before handleOseInfoUpdate
-            setWidgetHiddenFlag(REASON_TO_HIDE_PREF, !prefs.get(SHOW_QSB_ON_HOMESCREEN))
-            val prefListener = LauncherPrefChangeListener {
-                if (KEY_SHOW_QSB_ON_HOMESCREEN == it) {
-                    if (
-                        setWidgetHiddenFlag(REASON_TO_HIDE_PREF, !prefs.get(SHOW_QSB_ON_HOMESCREEN))
-                    ) {
-                        handleOseInfoUpdate(oseManager.oseInfo.value)
-                    }
-                }
-            }
-            prefs.addListener(prefListener, SHOW_QSB_ON_HOMESCREEN)
-            tracker.addCloseable { prefs.removeListener(prefListener, SHOW_QSB_ON_HOMESCREEN) }
-        }
+        setWidgetHiddenFlag(REASON_TO_HIDE_PREF, true)
 
         setWidgetHiddenFlag(
             REASON_TO_HIDE_DESKTOP_FIRST_TASKBAR,

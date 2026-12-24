@@ -26,5 +26,8 @@ open class QsbWidgetFactory
 constructor(private val widgetViewFactory: OseWidgetView.Factory) {
 
     open fun createView(container: ViewGroup): View =
-        widgetViewFactory.createView(container.context, autoUpdateTag = true)
+        View(container.context).apply {
+            layoutParams = ViewGroup.LayoutParams(0, 0)
+            visibility = View.GONE
+        }
 }
