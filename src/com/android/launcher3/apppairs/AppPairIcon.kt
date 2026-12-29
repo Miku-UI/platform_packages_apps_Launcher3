@@ -88,6 +88,7 @@ class AppPairIcon :
 
     // Required for Reorderable -- handles translation and bouncing movements
     override val translateDelegate = MultiTranslateDelegate(this)
+    private val freeIconBounds = Rect()
     override var reorderBounceScale = 1f
         set(value) {
             field = value
@@ -196,11 +197,11 @@ class AppPairIcon :
     }
 
     override fun setFreeIconTransform(scale: Float, rotationDegrees: Float) {
-        val bounds = Rect()
+        freeIconBounds.setEmpty()
         if (::iconDrawableArea.isInitialized) {
-            iconDrawableArea.getIconBounds(bounds)
+            iconDrawableArea.getIconBounds(freeIconBounds)
         }
-        WorkspaceFreeMode.applyTransformToView(this, bounds, scale, rotationDegrees)
+        WorkspaceFreeMode.applyTransformToView(this, freeIconBounds, scale, rotationDegrees)
     }
 
     override fun dispatchDraw(canvas: Canvas) {

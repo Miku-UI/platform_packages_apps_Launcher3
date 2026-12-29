@@ -27,7 +27,6 @@ import com.android.launcher3.CellLayout
 import com.android.launcher3.DeviceProfile
 import com.android.launcher3.R
 import com.android.launcher3.Workspace
-import com.android.launcher3.WorkspaceFreeMode
 import com.android.launcher3.celllayout.CellLayoutLayoutParams
 import com.android.launcher3.celllayout.CellPosMapper
 import com.android.launcher3.dagger.LauncherComponentProvider.appComponent

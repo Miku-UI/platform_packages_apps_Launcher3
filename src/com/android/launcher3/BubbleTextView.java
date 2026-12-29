@@ -154,6 +154,7 @@ public class BubbleTextView extends TextView implements ItemInfoUpdateReceiver,
     private static final int[] STATE_PRESSED = new int[]{android.R.attr.state_pressed};
 
     private float mScaleForReorderBounce = 1f;
+    private final Rect mFreeIconBounds = new Rect();
 
     private IntArray mBreakPointsIntArray;
     private CharSequence mLastOriginalText;
@@ -1433,9 +1434,8 @@ public class BubbleTextView extends TextView implements ItemInfoUpdateReceiver,
 
     @Override
     public void setFreeIconTransform(float scale, float rotation) {
-        Rect bounds = new Rect();
-        getIconBounds(bounds);
-        WorkspaceFreeMode.applyTransformToView(this, bounds, scale, rotation);
+        getIconBounds(mFreeIconBounds);
+        WorkspaceFreeMode.applyTransformToView(this, mFreeIconBounds, scale, rotation);
     }
 
     @Override

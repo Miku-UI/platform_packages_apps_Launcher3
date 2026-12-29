@@ -48,6 +48,7 @@ import androidx.annotation.WorkerThread;
 
 import com.android.launcher3.BubbleTextView;
 import com.android.launcher3.DeviceProfile;
+import com.android.launcher3.FreeIconTransformHost;
 import com.android.launcher3.InsettableFrameLayout;
 import com.android.launcher3.Launcher;
 import com.android.launcher3.WorkspaceFreeMode;
@@ -224,7 +225,7 @@ public class FloatingIconView extends FrameLayout implements
         mFreeIconRotation = 0f;
         mHasFreeIconTransform = false;
         if (v != null && v.getTag() instanceof ItemInfo info
-                && WorkspaceFreeMode.hasIconTransform(info)) {
+                && WorkspaceFreeMode.hasActiveIconTransform(launcher, info)) {
             mHasFreeIconTransform = true;
             mFreeIconRotation = info.freeRotation;
         }
@@ -329,11 +330,14 @@ public class FloatingIconView extends FrameLayout implements
             ((BubbleTextView) v).getIconBounds(outViewBounds);
         } else if (v instanceof FolderIcon) {
             ((FolderIcon) v).getPreviewBounds(outViewBounds);
+        } else if (v instanceof FreeIconTransformHost host) {
+            host.getFreeIconBounds(outViewBounds);
         } else {
             outViewBounds.set(0, 0, v.getWidth(), v.getHeight());
         }
 
-        if (v.getTag() instanceof ItemInfo info && WorkspaceFreeMode.hasIconTransform(info)
+        if (v.getTag() instanceof ItemInfo info
+                && WorkspaceFreeMode.hasActiveIconTransform(launcher, info)
                 && outViewBounds.width() > 0 && outViewBounds.height() > 0) {
             // Axis-aligned scaled glyph. The rotated bounding box is larger than the icon,
             // and mapping only two corners of the rotated matrix is not a rectangle of it.
@@ -392,7 +396,7 @@ public class FloatingIconView extends FrameLayout implements
                 && fbd.getDelegate() instanceof PreloadIconDelegate) {
             // Force the progress bar to display.
             drawable = btvIcon;
-        } else if (WorkspaceFreeMode.hasIconTransform(info) && btvIcon != null) {
+        } else if (WorkspaceFreeMode.hasActiveIconTransform(l, info) && btvIcon != null) {
             // The home bitmap. Adaptive layers scale into a second glyph on the window.
             drawable = btvIcon;
         } else if (originalView instanceof ImageView) {

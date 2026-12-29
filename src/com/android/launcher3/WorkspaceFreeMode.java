@@ -487,6 +487,13 @@ public final class WorkspaceFreeMode {
                 || Math.abs(info.freeRotation) > 0.1f);
     }
 
+    public static boolean hasActiveIconTransform(Context context, @Nullable ItemInfo info) {
+        return info != null
+                && info.container == Favorites.CONTAINER_DESKTOP
+                && isEnabled(context)
+                && hasIconTransform(info);
+    }
+
     public static float sanitizeScale(float scale) {
         if (!(scale > 0f) || Float.isNaN(scale) || Float.isInfinite(scale)) {
             return DEFAULT_ICON_SCALE;
@@ -522,7 +529,7 @@ public final class WorkspaceFreeMode {
                 && child.getTag() instanceof ItemInfo info
                 && info.container == Favorites.CONTAINER_DESKTOP) {
             scale = sanitizeScale(info.freeScale);
-            rotation = Float.isNaN(info.freeRotation) ? DEFAULT_ICON_ROTATION : info.freeRotation;
+            rotation = sanitizeRotation(info.freeRotation);
         }
         host.setFreeIconTransform(scale, rotation);
     }
@@ -621,11 +628,6 @@ public final class WorkspaceFreeMode {
                 && Float.compare(view.getPivotX(), pivotX) == 0
                 && Float.compare(view.getPivotY(), pivotY) == 0) {
             return;
-        }
-        if (view.getScaleX() != 1f || view.getScaleY() != 1f || view.getRotation() != 0f) {
-            view.setScaleX(1f);
-            view.setScaleY(1f);
-            view.setRotation(0f);
         }
         view.setPivotX(pivotX);
         view.setPivotY(pivotY);

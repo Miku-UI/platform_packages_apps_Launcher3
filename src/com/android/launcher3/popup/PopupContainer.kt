@@ -30,10 +30,12 @@ import com.android.launcher3.AbstractFloatingView
 import com.android.launcher3.DragSource
 import com.android.launcher3.DropTarget.DragObject
 import com.android.launcher3.Flags
+import com.android.launcher3.FreeIconTransformHost
 import com.android.launcher3.LauncherPrefs
 import com.android.launcher3.LauncherSettings.Favorites.ITEM_TYPE_CUSTOM_VIEW
 import com.android.launcher3.R
 import com.android.launcher3.Utilities
+import com.android.launcher3.WorkspaceFreeMode
 import com.android.launcher3.dragndrop.DragController
 import com.android.launcher3.dragndrop.DragOptions
 import com.android.launcher3.folder.Folder
@@ -352,7 +354,10 @@ open class PopupContainer<T : ActivityContext>(
                 iconViewController.setForceHideDot(true)
                 // The bitmap stand-in clips a scaled or rotated icon. Leave the real view up
                 // and keep the drag image invisible until the finger actually moves it.
-                val transformed = originalView.scaleX != 1f || originalView.rotation != 0f
+                val transformed =
+                    originalView is FreeIconTransformHost &&
+                        WorkspaceFreeMode.isEnabled(originalView.context) &&
+                        WorkspaceFreeMode.viewIsTransformed(originalView)
                 if (transformed) {
                     originalView.visibility = VISIBLE
                     dragObject.dragView?.alpha = 0f
@@ -371,7 +376,10 @@ open class PopupContainer<T : ActivityContext>(
             override fun onPreDragEnd(dragObject: DragObject, dragStarted: Boolean) {
                 if (iconViewController == null || !updateIconUi) return
                 iconViewController.setIconVisible(true)
-                val transformed = originalView.scaleX != 1f || originalView.rotation != 0f
+                val transformed =
+                    originalView is FreeIconTransformHost &&
+                        WorkspaceFreeMode.isEnabled(originalView.context) &&
+                        WorkspaceFreeMode.viewIsTransformed(originalView)
                 if (dragStarted && !transformed) {
                     // Make sure we keep the original icon hidden while it is being dragged.
                     originalView.visibility = INVISIBLE

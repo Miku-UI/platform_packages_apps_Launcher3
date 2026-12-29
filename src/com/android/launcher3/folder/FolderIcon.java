@@ -114,6 +114,7 @@ public class FolderIcon extends FrameLayout implements FloatingIconViewCompanion
         FreeIconTransformHost {
 
     private final MultiTranslateDelegate mTranslateDelegate = new MultiTranslateDelegate(this);
+    private final Rect mFreeIconBounds = new Rect();
     @Thunk ActivityContext mActivity;
     @Thunk Folder mFolder;
     public FolderInfo mInfo;
@@ -661,9 +662,8 @@ public class FolderIcon extends FrameLayout implements FloatingIconViewCompanion
 
     @Override
     public void setFreeIconTransform(float scale, float rotation) {
-        Rect bounds = new Rect();
-        getPreviewBounds(bounds);
-        WorkspaceFreeMode.applyTransformToView(this, bounds, scale, rotation);
+        getPreviewBounds(mFreeIconBounds);
+        WorkspaceFreeMode.applyTransformToView(this, mFreeIconBounds, scale, rotation);
     }
 
     public void drawDot(Canvas canvas) {

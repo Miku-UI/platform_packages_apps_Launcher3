@@ -272,6 +272,7 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
                         });
 
         setCanRelease(false);
+        mEndNotified = false;
         mAnimsStarted = true;
 
         mRectXSpring.start();

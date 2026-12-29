@@ -111,7 +111,7 @@ public abstract class AbstractFloatingView extends LinearLayout implements Touch
     public static final int TYPE_NUDGE = 1 << 24;
     public static final int TYPE_TASKBAR_OVERFLOW = 1 << 25;
     public static final int TYPE_DIALOG_LISTENER = 1 << 26;
-    public static final int TYPE_FREE_ICON_TRANSFORM = 1 << 16;
+    public static final int TYPE_FREE_ICON_TRANSFORM = 1 << 27;
 
     public static final int TYPE_ALL = TYPE_FOLDER | TYPE_ACTION_POPUP
             | TYPE_WIDGETS_BOTTOM_SHEET | TYPE_WIDGET_RESIZE_FRAME

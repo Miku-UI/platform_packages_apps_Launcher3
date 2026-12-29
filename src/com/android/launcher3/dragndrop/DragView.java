@@ -59,6 +59,7 @@ import com.android.app.animation.Interpolators;
 import com.android.launcher3.LauncherAnimUtils;
 import com.android.launcher3.R;
 import com.android.launcher3.Utilities;
+import com.android.launcher3.WorkspaceFreeMode;
 import com.android.launcher3.folder.ClippedFolderIconLayoutRule;
 import com.android.launcher3.graphics.ThemeManager;
 import com.android.launcher3.icons.FastBitmapDrawable;
@@ -230,7 +231,7 @@ public class DragView extends FrameLayout {
             return;
         }
         // The spring icon is the untransformed glyph. The real view stays on screen instead.
-        if (Math.abs(info.freeScale - 1f) > 0.001f || Math.abs(info.freeRotation) > 0.1f) {
+        if (WorkspaceFreeMode.hasActiveIconTransform(getContext(), info)) {
             setAlpha(0f);
             return;
         }

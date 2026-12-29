@@ -24,9 +24,9 @@ import android.animation.ObjectAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -51,16 +51,12 @@ public class FreeModeTransformFrame extends AbstractFloatingView {
     private final Rect mIconBounds = new Rect();
     private final RectF mFrameRect = new RectF();
     private final float[] mCorner = new float[2];
+    private final float[] mCenterPoint = new float[2];
     private final Paint mFramePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint mHandleFill = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint mHandleStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint mResetPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Path mResetArrow = new Path();
-    private final RectF mResetArc = new RectF();
+    private final FreeModeHandleRenderer mHandleRenderer;
 
     private final int mOutset;
     private final int mCornerRadius;
-    private final float mHandleRadius;
     private final float mHandleTouchRadius;
 
     private View mIcon;
@@ -95,26 +91,13 @@ public class FreeModeTransformFrame extends AbstractFloatingView {
         mIcon = icon;
         mOutset = Utilities.dpToPx(10);
         mCornerRadius = Utilities.dpToPx(8);
-        mHandleRadius = Utilities.dpToPx(9);
-        // Big enough to grab, small enough that the frame interior still moves the icon.
-        mHandleTouchRadius = Utilities.dpToPx(28);
+        mHandleRenderer = new FreeModeHandleRenderer(context);
+        mHandleTouchRadius = mHandleRenderer.getHandleTouchRadius();
 
         int accent = Themes.getAttrColor(context, R.attr.workspaceAccentColor);
-        float stroke = Utilities.dpToPx(2);
         mFramePaint.setStyle(Paint.Style.STROKE);
-        mFramePaint.setStrokeWidth(stroke);
+        mFramePaint.setStrokeWidth(Utilities.dpToPx(2));
         mFramePaint.setColor(accent);
-        mHandleFill.setStyle(Paint.Style.FILL);
-        mHandleFill.setColor(0xFFFFFFFF);
-        mHandleStroke.setStyle(Paint.Style.STROKE);
-        mHandleStroke.setStrokeWidth(stroke);
-        mHandleStroke.setColor(accent);
-        mResetPaint.setStyle(Paint.Style.STROKE);
-        mResetPaint.setStrokeWidth(Utilities.dpToPx(1.7f));
-        mResetPaint.setStrokeCap(Paint.Cap.ROUND);
-        mResetPaint.setStrokeJoin(Paint.Join.ROUND);
-        // Accent on the white handle is too faint to read as a refresh mark.
-        mResetPaint.setColor(0xFF1B1B1F);
 
         setWillNotDraw(false);
         setClipChildren(false);
@@ -139,10 +122,22 @@ public class FreeModeTransformFrame extends AbstractFloatingView {
         lp.ignoreInsets = true;
         launcher.getDragLayer().addView(frame, lp);
         frame.mIsOpen = true;
+        frame.setFocusableInTouchMode(true);
+        frame.requestFocus();
     }
 
     public static void dismiss(Launcher launcher) {
         AbstractFloatingView.closeOpenViews(launcher, false, TYPE_FREE_ICON_TRANSFORM);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getKeyCode() == KeyEvent.KEYCODE_ESCAPE
+                && event.getAction() == KeyEvent.ACTION_UP) {
+            close(false);
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
     }
 
     @Override
@@ -268,37 +263,9 @@ public class FreeModeTransformFrame extends AbstractFloatingView {
         canvas.drawRoundRect(mFrameRect, radius, radius, mFramePaint);
         for (int i = 0; i < HANDLE_COUNT; i++) {
             cornerLocal(i, mCorner);
-            canvas.drawCircle(mCorner[0], mCorner[1], mHandleRadius, mHandleFill);
-            canvas.drawCircle(mCorner[0], mCorner[1], mHandleRadius, mHandleStroke);
-            if (i == HANDLE_RESET) {
-                drawResetGlyph(canvas, mCorner[0], mCorner[1]);
-            }
+            mHandleRenderer.drawHandle(
+                    canvas, mCorner[0], mCorner[1], i == HANDLE_RESET, -mRotation);
         }
-        canvas.restore();
-    }
-
-    /** Refresh mark, kept upright on screen while the frame itself is rotated. */
-    private void drawResetGlyph(Canvas canvas, float x, float y) {
-        canvas.save();
-        canvas.translate(x, y);
-        canvas.rotate(-mRotation);
-        float radius = mHandleRadius * 0.52f;
-        mResetArc.set(-radius, -radius, radius, radius);
-        canvas.drawArc(mResetArc, 40f, 280f, false, mResetPaint);
-        double end = Math.toRadians(40f + 280f);
-        float ex = radius * (float) Math.cos(end);
-        float ey = radius * (float) Math.sin(end);
-        float tx = -(float) Math.sin(end);
-        float ty = (float) Math.cos(end);
-        float head = mHandleRadius * 0.34f;
-        mResetArrow.rewind();
-        mResetArrow.moveTo(ex + tx * head, ey + ty * head);
-        mResetArrow.lineTo(ex - ty * head * 0.72f, ey + tx * head * 0.72f);
-        mResetArrow.lineTo(ex + ty * head * 0.72f, ey - tx * head * 0.72f);
-        mResetArrow.close();
-        mResetPaint.setStyle(Paint.Style.FILL);
-        canvas.drawPath(mResetArrow, mResetPaint);
-        mResetPaint.setStyle(Paint.Style.STROKE);
         canvas.restore();
     }
 
@@ -337,16 +304,17 @@ public class FreeModeTransformFrame extends AbstractFloatingView {
             mGeometryValid = false;
             return false;
         }
-        float[] center = new float[] {
-                mIconBounds.exactCenterX(), mIconBounds.exactCenterY()};
-        float descScale = mLauncher.getDragLayer().getDescendantCoordRelativeToSelf(mIcon, center);
-        center[0] -= getX();
-        center[1] -= getY();
+        mCenterPoint[0] = mIconBounds.exactCenterX();
+        mCenterPoint[1] = mIconBounds.exactCenterY();
+        float descScale = mLauncher.getDragLayer().getDescendantCoordRelativeToSelf(
+                mIcon, mCenterPoint);
+        mCenterPoint[0] -= getX();
+        mCenterPoint[1] -= getY();
         // descScale already includes the view scale, which is the free-mode scale.
         float half = Math.max(mIconBounds.width(), mIconBounds.height()) / 2f
                 * descScale + mOutset;
-        mCenterX = center[0];
-        mCenterY = center[1];
+        mCenterX = mCenterPoint[0];
+        mCenterY = mCenterPoint[1];
         mHalf = half;
         mRotation = info.freeRotation;
         mGeometryValid = true;
