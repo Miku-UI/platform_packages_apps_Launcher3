@@ -147,7 +147,7 @@ class ResizeFrameViewModel(
 
     fun onDrag(dragAmount: Offset) {
         val handles = draggingHandles ?: return
-        totalDragAmount += resizeManager.screenDragDelta(dragAmount)
+        totalDragAmount += dragAmount
 
         resizeManager.visualizeResizeForDelta(
             horizontal = handles.horizontal,

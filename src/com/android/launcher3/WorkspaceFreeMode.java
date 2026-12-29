@@ -21,6 +21,8 @@ import android.graphics.Rect;
 import android.view.View;
 import android.view.ViewGroup;
 
+import androidx.annotation.Nullable;
+
 import com.android.launcher3.LauncherSettings.Favorites;
 import com.android.launcher3.views.ActivityContext;
 import com.android.launcher3.views.BaseDragLayer;
@@ -422,6 +424,12 @@ public final class WorkspaceFreeMode {
         int spanY = tag.spanY > 0 ? tag.spanY : 1;
         tag.cellX = Utilities.boundToRange(x / stepX, 0, Math.max(0, layout.getCountX() - spanX));
         tag.cellY = Utilities.boundToRange(y / stepY, 0, Math.max(0, layout.getCountY() - spanY));
+        if (view.getLayoutParams() instanceof CellLayoutLayoutParams lp) {
+            lp.setCellX(tag.cellX);
+            lp.setCellY(tag.cellY);
+            lp.setTmpCellX(tag.cellX);
+            lp.setTmpCellY(tag.cellY);
+        }
         if (screenId >= 0) {
             tag.screenId = screenId;
         }
@@ -679,10 +687,60 @@ public final class WorkspaceFreeMode {
         host.setFreeIconTransform(scale, rotation);
     }
 
-    private static final Rect sWidgetPivot = new Rect();
+    /**
+     * Updates widget span and shifts {@code freeX}/{@code freeY} when resizing from the left or
+     * top edges, without double-shifting on repeated commit/finish calls.
+     */
+    public static void applyWidgetResize(CellLayout layout, @Nullable View widgetView,
+            int cellX, int cellY, int spanX, int spanY, @Nullable int[] direction) {
+        if (layout == null || widgetView == null
+                || !(widgetView.getTag() instanceof ItemInfo info)
+                || !(widgetView.getLayoutParams() instanceof CellLayoutLayoutParams lp)) {
+            return;
+        }
+        ShortcutAndWidgetContainer container = layout.getShortcutsAndWidgets();
+        int layoutW = container.getMeasuredWidth();
+        int layoutH = container.getMeasuredHeight();
+        if (spanX != lp.cellHSpan || spanY != lp.cellVSpan) {
+            if (!info.hasFreePosition()) {
+                setFromView(info, widgetView);
+            }
+            int oldW = spanWidth(layout, lp.cellHSpan);
+            int newW = spanWidth(layout, spanX);
+            int oldH = spanHeight(layout, lp.cellVSpan);
+            int newH = spanHeight(layout, spanY);
+            int curX = layoutW > 0 ? fromNorm(info.freeX, layoutW) : lp.x;
+            int curY = layoutH > 0 ? fromNorm(info.freeY, layoutH) : lp.y;
+            if (direction != null && direction.length >= 2) {
+                if (direction[0] < 0) {
+                    curX -= (newW - oldW);
+                }
+                if (direction[1] < 0) {
+                    curY -= (newH - oldH);
+                }
+            }
+            if (layoutW > 0 && layoutH > 0) {
+                curX = Utilities.boundToRange(curX, 0, Math.max(0, layoutW - newW));
+                curY = Utilities.boundToRange(curY, 0, Math.max(0, layoutH - newH));
+                info.freeX = toNorm(curX, layoutW);
+                info.freeY = toNorm(curY, layoutH);
+            }
+        }
+        lp.setCellX(cellX);
+        lp.setCellY(cellY);
+        lp.setTmpCellX(cellX);
+        lp.setTmpCellY(cellY);
+        info.cellX = cellX;
+        info.cellY = cellY;
+        info.spanX = spanX;
+        info.spanY = spanY;
+    }
 
-    /** Rotation only. Widgets keep scale 1; the resize frame still changes their span. */
+    /** Rotation only. Widgets keep scaleToFit; the resize frame still changes their span. */
     public static void applyWidgetRotation(View child) {
+        if (child == null) {
+            return;
+        }
         float rotation = DEFAULT_ICON_ROTATION;
         if (isEnabled(child.getContext())
                 && child.getTag() instanceof ItemInfo info
@@ -694,8 +752,16 @@ public final class WorkspaceFreeMode {
         if (width <= 0 || height <= 0) {
             return;
         }
-        sWidgetPivot.set(0, 0, width, height);
-        applyTransformToView(child, sWidgetPivot, DEFAULT_ICON_SCALE, rotation);
+        float pivotX = width / 2f;
+        float pivotY = height / 2f;
+        if (Float.compare(child.getRotation(), rotation) == 0
+                && Float.compare(child.getPivotX(), pivotX) == 0
+                && Float.compare(child.getPivotY(), pivotY) == 0) {
+            return;
+        }
+        child.setPivotX(pivotX);
+        child.setPivotY(pivotY);
+        child.setRotation(rotation);
     }
 
     /**

@@ -16,34 +16,29 @@
 
 package com.android.launcher3.widget.resize;
 
-import static com.android.launcher3.AbstractFloatingView.TYPE_WIDGET_RESIZE_FRAME;
-
 import android.appwidget.AppWidgetProviderInfo;
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.Paint;
-import android.graphics.Path;
-import android.graphics.RectF;
 import android.view.MotionEvent;
+import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 
-import com.android.launcher3.AbstractFloatingView;
+import com.android.launcher3.FreeModeHandleRenderer;
 import com.android.launcher3.Launcher;
 import com.android.launcher3.R;
 import com.android.launcher3.Utilities;
 import com.android.launcher3.WorkspaceFreeMode;
 import com.android.launcher3.model.data.ItemInfo;
-import com.android.launcher3.util.Themes;
 import com.android.launcher3.views.BaseDragLayer;
 import com.android.launcher3.widget.LauncherAppWidgetHostView;
 
 /**
- * Top-left restore and bottom-right rotate handles for a free-layout widget. They sit on the
- * widget's visual corners. A drag that starts on the widget body moves it, the same way an icon
- * edit frame does. Resize edges stay with the resize frame.
+ * Top-left restore and bottom-right rotate handles for a free-layout widget. Owned as a plain
+ * overlay view by {@link AppWidgetResizeFrameCompose} so it never shadows the resize frame in
+ * {@link com.android.launcher3.AbstractFloatingView} lookups.
  */
-public class FreeWidgetRotateHandles extends AbstractFloatingView {
+public class FreeWidgetRotateHandles extends View {
 
     private static final int HANDLE_NONE = -1;
     private static final int HANDLE_RESET = 0;
@@ -52,15 +47,10 @@ public class FreeWidgetRotateHandles extends AbstractFloatingView {
     private final Launcher mLauncher;
     private final AppWidgetResizeFrameCompose mFrame;
     private final LauncherAppWidgetHostView mWidget;
-    private final Paint mHandleFill = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint mHandleStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint mResetPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Path mResetArrow = new Path();
-    private final RectF mResetArc = new RectF();
+    private final FreeModeHandleRenderer mHandleRenderer;
     private final float[] mMapped = new float[2];
     private final float[] mWidgetPoint = new float[2];
 
-    private final float mHandleRadius;
     private final float mHandleTouchRadius;
     private final float mResizeInsetX;
     private final float mResizeInsetY;
@@ -71,7 +61,9 @@ public class FreeWidgetRotateHandles extends AbstractFloatingView {
     private float mResetY;
     private float mRotateX;
     private float mRotateY;
+    private float mLastDrawnRotation;
     private boolean mGeometryValid;
+    private boolean mAttached;
 
     private int mActivePointer = -1;
     private int mActiveHandle = HANDLE_NONE;
@@ -89,12 +81,12 @@ public class FreeWidgetRotateHandles extends AbstractFloatingView {
 
     private FreeWidgetRotateHandles(Context context, AppWidgetResizeFrameCompose frame,
             LauncherAppWidgetHostView widget) {
-        super(context, null);
+        super(context);
         mLauncher = Launcher.getLauncher(context);
         mFrame = frame;
         mWidget = widget;
-        mHandleRadius = Utilities.dpToPx(9);
-        mHandleTouchRadius = Utilities.dpToPx(28);
+        mHandleRenderer = new FreeModeHandleRenderer(context);
+        mHandleTouchRadius = mHandleRenderer.getHandleTouchRadius();
         // The resize strip hangs halfway inside the widget. That band stays a resize, not a move.
         float resizeInset = context.getResources().getDimensionPixelSize(
                 R.dimen.resize_frame_touch_target_size) / 2f;
@@ -108,25 +100,14 @@ public class FreeWidgetRotateHandles extends AbstractFloatingView {
         mResizeInsetY = (resizeMode & AppWidgetProviderInfo.RESIZE_VERTICAL) != 0
                 ? resizeInset : 0f;
 
-        int accent = Themes.getAttrColor(context, R.attr.workspaceAccentColor);
-        float stroke = Utilities.dpToPx(2);
-        mHandleFill.setStyle(Paint.Style.FILL);
-        mHandleFill.setColor(0xFFFFFFFF);
-        mHandleStroke.setStyle(Paint.Style.STROKE);
-        mHandleStroke.setStrokeWidth(stroke);
-        mHandleStroke.setColor(accent);
-        mResetPaint.setStyle(Paint.Style.STROKE);
-        mResetPaint.setStrokeWidth(Utilities.dpToPx(1.7f));
-        mResetPaint.setStrokeCap(Paint.Cap.ROUND);
-        mResetPaint.setStrokeJoin(Paint.Join.ROUND);
-        mResetPaint.setColor(0xFF1B1B1F);
-
         setWillNotDraw(false);
         setClickable(false);
+        setFocusable(false);
+        setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         widget.getViewTreeObserver().addOnPreDrawListener(mFollow);
     }
 
-    static FreeWidgetRotateHandles show(AppWidgetResizeFrameCompose frame,
+    static FreeWidgetRotateHandles attach(AppWidgetResizeFrameCompose frame,
             LauncherAppWidgetHostView widget) {
         Launcher launcher = Launcher.getLauncher(frame.getContext());
         FreeWidgetRotateHandles handles = new FreeWidgetRotateHandles(
@@ -136,18 +117,15 @@ public class FreeWidgetRotateHandles extends AbstractFloatingView {
         lp.ignoreInsets = true;
         handles.setElevation(Utilities.dpToPx(2));
         launcher.getDragLayer().addView(handles, lp);
-        handles.mIsOpen = true;
+        handles.mAttached = true;
         return handles;
     }
 
-    @Override
-    public boolean onTouchEvent(MotionEvent ev) {
-        // Unclaimed touches belong to the resize frame underneath.
-        return false;
-    }
-
-    @Override
-    protected void handleClose(boolean animate) {
+    void detach() {
+        if (!mAttached) {
+            return;
+        }
+        mAttached = false;
         if (mWidget != null) {
             mWidget.getViewTreeObserver().removeOnPreDrawListener(mFollow);
         }
@@ -158,18 +136,22 @@ public class FreeWidgetRotateHandles extends AbstractFloatingView {
     }
 
     @Override
-    protected boolean isOfType(int type) {
-        return (type & TYPE_WIDGET_RESIZE_FRAME) != 0;
+    protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        if (mWidget != null) {
+            mWidget.getViewTreeObserver().removeOnPreDrawListener(mFollow);
+        }
+        mAttached = false;
     }
 
     @Override
-    public boolean canInterceptEventsInSystemGestureRegion() {
-        return true;
+    public boolean onTouchEvent(MotionEvent ev) {
+        // Unclaimed touches belong to the resize frame underneath.
+        return false;
     }
 
-    @Override
-    public boolean onControllerInterceptTouchEvent(MotionEvent ev) {
-        if (ev.getActionMasked() != MotionEvent.ACTION_DOWN) {
+    boolean onControllerInterceptTouchEvent(MotionEvent ev) {
+        if (!mAttached || ev.getActionMasked() != MotionEvent.ACTION_DOWN) {
             return false;
         }
         if (!toLocal(ev, 0)) {
@@ -177,22 +159,12 @@ public class FreeWidgetRotateHandles extends AbstractFloatingView {
         }
         float x = mMapped[0];
         float y = mMapped[1];
-        if (handleAt(x, y) != HANDLE_NONE) {
-            return true;
-        }
-        if (insideWidgetBody(ev.getX(), ev.getY())) {
-            return true;
-        }
-        if (!mFrame.containsControllerTouch(ev)) {
-            return mFrame.handleOutsideControllerTouch(ev);
-        }
-        return false;
+        return handleAt(x, y) != HANDLE_NONE || insideWidgetBody(ev.getX(), ev.getY());
     }
 
-    @Override
-    public boolean onControllerTouchEvent(MotionEvent ev) {
-        if (!mIsOpen) {
-            return true;
+    boolean onControllerTouchEvent(MotionEvent ev) {
+        if (!mAttached) {
+            return false;
         }
         switch (ev.getActionMasked()) {
             case MotionEvent.ACTION_DOWN: {
@@ -250,7 +222,11 @@ public class FreeWidgetRotateHandles extends AbstractFloatingView {
             }
             case MotionEvent.ACTION_POINTER_UP:
                 if (ev.getPointerId(ev.getActionIndex()) == mActivePointer) {
-                    finishGesture();
+                    if (mResetArmed) {
+                        resetRotation();
+                    } else {
+                        finishGesture();
+                    }
                 }
                 return true;
             case MotionEvent.ACTION_UP:
@@ -269,7 +245,7 @@ public class FreeWidgetRotateHandles extends AbstractFloatingView {
     }
 
     private boolean followWidget() {
-        if (mDismissPosted) {
+        if (mDismissPosted || !mAttached) {
             return true;
         }
         if (!mWidget.isAttachedToWindow() || !WorkspaceFreeMode.isEnabled(getContext())) {
@@ -277,7 +253,24 @@ public class FreeWidgetRotateHandles extends AbstractFloatingView {
             post(() -> mFrame.close(false));
             return true;
         }
-        if (computeGeometry()) {
+        boolean prevValid = mGeometryValid;
+        float prevCenterX = mCenterX;
+        float prevCenterY = mCenterY;
+        float prevResetX = mResetX;
+        float prevResetY = mResetY;
+        float prevRotateX = mRotateX;
+        float prevRotateY = mRotateY;
+        float rotation = mWidget.getRotation();
+        boolean valid = computeGeometry();
+        if (valid != prevValid || (valid && (
+                Math.abs(prevCenterX - mCenterX) > 0.5f
+                || Math.abs(prevCenterY - mCenterY) > 0.5f
+                || Math.abs(prevResetX - mResetX) > 0.5f
+                || Math.abs(prevResetY - mResetY) > 0.5f
+                || Math.abs(prevRotateX - mRotateX) > 0.5f
+                || Math.abs(prevRotateY - mRotateY) > 0.5f
+                || Math.abs(mLastDrawnRotation - rotation) > 0.1f))) {
+            mLastDrawnRotation = rotation;
             invalidate();
         }
         return true;
@@ -290,35 +283,25 @@ public class FreeWidgetRotateHandles extends AbstractFloatingView {
             mGeometryValid = false;
             return false;
         }
-        if (!mapWidgetPoint(width / 2f, height / 2f)) {
-            mGeometryValid = false;
-            return false;
-        }
+        mapWidgetPoint(width / 2f, height / 2f);
         mCenterX = mMapped[0];
         mCenterY = mMapped[1];
-        if (!mapWidgetPoint(0f, 0f)) {
-            mGeometryValid = false;
-            return false;
-        }
+        mapWidgetPoint(0f, 0f);
         mResetX = mMapped[0];
         mResetY = mMapped[1];
-        if (!mapWidgetPoint(width, height)) {
-            mGeometryValid = false;
-            return false;
-        }
+        mapWidgetPoint(width, height);
         mRotateX = mMapped[0];
         mRotateY = mMapped[1];
         mGeometryValid = true;
         return true;
     }
 
-    private boolean mapWidgetPoint(float x, float y) {
+    private void mapWidgetPoint(float x, float y) {
         mMapped[0] = x;
         mMapped[1] = y;
         mLauncher.getDragLayer().getDescendantCoordRelativeToSelf(mWidget, mMapped);
         mMapped[0] -= getX();
         mMapped[1] -= getY();
-        return true;
     }
 
     private boolean toLocal(MotionEvent ev, int index) {
@@ -368,6 +351,7 @@ public class FreeWidgetRotateHandles extends AbstractFloatingView {
         WorkspaceFreeMode.applyWidgetRotation(mWidget);
         mDirty = true;
         computeGeometry();
+        mLastDrawnRotation = mWidget.getRotation();
         invalidate();
     }
 
@@ -385,6 +369,7 @@ public class FreeWidgetRotateHandles extends AbstractFloatingView {
         WorkspaceFreeMode.applyWidgetRotation(mWidget);
         mDirty = true;
         computeGeometry();
+        mLastDrawnRotation = mWidget.getRotation();
         invalidate();
         commit();
     }
@@ -438,40 +423,8 @@ public class FreeWidgetRotateHandles extends AbstractFloatingView {
         if (!mGeometryValid) {
             return;
         }
-        drawHandle(canvas, mResetX, mResetY, true);
-        drawHandle(canvas, mRotateX, mRotateY, false);
-    }
-
-    private void drawHandle(Canvas canvas, float x, float y, boolean reset) {
-        canvas.drawCircle(x, y, mHandleRadius, mHandleFill);
-        canvas.drawCircle(x, y, mHandleRadius, mHandleStroke);
-        if (reset) {
-            drawResetGlyph(canvas, x, y);
-        }
-    }
-
-    /** Refresh mark, kept upright while the widget is rotated. */
-    private void drawResetGlyph(Canvas canvas, float x, float y) {
-        canvas.save();
-        canvas.translate(x, y);
-        canvas.rotate(-mWidget.getRotation());
-        float radius = mHandleRadius * 0.52f;
-        mResetArc.set(-radius, -radius, radius, radius);
-        canvas.drawArc(mResetArc, 40f, 280f, false, mResetPaint);
-        double end = Math.toRadians(40f + 280f);
-        float ex = radius * (float) Math.cos(end);
-        float ey = radius * (float) Math.sin(end);
-        float tx = -(float) Math.sin(end);
-        float ty = (float) Math.cos(end);
-        float head = mHandleRadius * 0.34f;
-        mResetArrow.rewind();
-        mResetArrow.moveTo(ex + tx * head, ey + ty * head);
-        mResetArrow.lineTo(ex - ty * head * 0.72f, ey + tx * head * 0.72f);
-        mResetArrow.lineTo(ex + ty * head * 0.72f, ey - tx * head * 0.72f);
-        mResetArrow.close();
-        mResetPaint.setStyle(Paint.Style.FILL);
-        canvas.drawPath(mResetArrow, mResetPaint);
-        mResetPaint.setStyle(Paint.Style.STROKE);
-        canvas.restore();
+        float counterRotation = -mWidget.getRotation();
+        mHandleRenderer.drawHandle(canvas, mResetX, mResetY, true, counterRotation);
+        mHandleRenderer.drawHandle(canvas, mRotateX, mRotateY, false, counterRotation);
     }
 }

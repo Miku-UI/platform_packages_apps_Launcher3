@@ -43,10 +43,8 @@ import com.android.launcher3.widget.LauncherAppWidgetProviderInfo
 import com.android.launcher3.widget.PendingAppWidgetHostView
 import com.android.launcher3.widget.util.WidgetSizeHandler.Companion.updateSizeRanges
 import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sin
 
 /** Responsible for managing widget's size, evaluating and performing the resize operations. */
 class ResizeManager(
@@ -108,17 +106,15 @@ class ResizeManager(
     }
 
     private fun initializeWidgetViewForResize(widgetInfo: ItemInfo) {
-        if (!WorkspaceFreeMode.isActive(cellLayout)) {
-            val presenterPos = cellPosMapper.mapModelToPresenter(widgetInfo)
-            (this.widgetView.layoutParams as CellLayoutLayoutParams).apply {
-                cellX = presenterPos.cellX
-                tmpCellX = presenterPos.cellX
-                cellY = presenterPos.cellY
-                tmpCellY = presenterPos.cellY
-                cellHSpan = widgetInfo.spanX
-                cellVSpan = widgetInfo.spanY
-                isLockedToGrid = true
-            }
+        val presenterPos = cellPosMapper.mapModelToPresenter(widgetInfo)
+        (this.widgetView.layoutParams as CellLayoutLayoutParams).apply {
+            cellX = presenterPos.cellX
+            tmpCellX = presenterPos.cellX
+            cellY = presenterPos.cellY
+            tmpCellY = presenterPos.cellY
+            cellHSpan = widgetInfo.spanX
+            cellVSpan = widgetInfo.spanY
+            isLockedToGrid = true
         }
 
         // When we create the resize frame, we first mark all cells as unoccupied. The appropriate
@@ -132,21 +128,6 @@ class ResizeManager(
             .withInstanceId(logInstanceId)
             .withItemInfo(widgetInfo)
             .log(LauncherEvent.LAUNCHER_WIDGET_RESIZE_STARTED)
-    }
-
-    /**
-     * Drag amount from the resize frame, whose coordinates rotate with the widget, as movement
-     * in drag-layer axes. Span changes follow the grid, not the widget's local edges.
-     */
-    fun screenDragDelta(delta: Offset): Offset {
-        val degrees = widgetView.rotation
-        if (degrees == 0f) {
-            return delta
-        }
-        val radians = Math.toRadians(degrees.toDouble())
-        val c = cos(radians).toFloat()
-        val s = sin(radians).toFloat()
-        return Offset(delta.x * c - delta.y * s, delta.x * s + delta.y * c)
     }
 
     /** Returns the current bounds of the widget. */

@@ -1603,6 +1603,10 @@ public class CellLayout extends ViewGroup {
     /** Returns true if there exists an arrangement to support the given resizing needs. */
     public boolean hasAreaForResize(int cellX, int cellY, int spanX, int spanY,
             View dragView, int[] direction) {
+        if (WorkspaceFreeMode.isActive(this)) {
+            return cellX >= 0 && cellY >= 0
+                    && cellX + spanX <= mCountX && cellY + spanY <= mCountY;
+        }
         ItemConfiguration swapSolution = checkAreaForResize(cellX, cellY, spanX, spanY, dragView,
                 direction);
         return swapSolution != null && swapSolution.isSolution;
@@ -1623,9 +1627,9 @@ public class CellLayout extends ViewGroup {
     public boolean createAreaForResize(int cellX, int cellY, int spanX, int spanY,
             View dragView, int[] direction, boolean commit) {
         if (WorkspaceFreeMode.isActive(this)) {
+            WorkspaceFreeMode.applyWidgetResize(
+                    this, dragView, cellX, cellY, spanX, spanY, direction);
             if (commit && dragView != null && dragView.getTag() instanceof ItemInfo info) {
-                info.spanX = spanX;
-                info.spanY = spanY;
                 mActivity.getModelWriter().updateItemInDatabase(info);
             }
             mShortcutsAndWidgets.requestLayout();

@@ -169,6 +169,14 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyleAttr: Int = 0
             return false
         }
 
+        val openPopup = PopupContainer.getOpen(launcher)
+        if (
+            !popupTouchHandler.isEventOverOpenPopup(openPopup, ev) &&
+                rotateHandles?.onControllerInterceptTouchEvent(ev) == true
+        ) {
+            return true
+        }
+
         if (pointInFrame(ev.x, ev.y)) {
             return false // let the widget's OR our compose view's handling do its thing.
         }
@@ -177,9 +185,11 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyleAttr: Int = 0
         close(/* animate= */ false)
 
         // And forward the event over to popup to see if it needs to do anything.
-        val popup = PopupContainer.getOpen(launcher)
-        return popupTouchHandler.handleTouchEvent(popup, ev)
+        return popupTouchHandler.handleTouchEvent(openPopup, ev)
     }
+
+    override fun onControllerTouchEvent(ev: MotionEvent): Boolean =
+        rotateHandles?.onControllerTouchEvent(ev) ?: false
 
     override fun onDragSessionStart(dragObject: DropTarget.DragObject?, options: DragOptions?) {
         close(/* animate= */ true) // close frame if user starts dragging widget.
@@ -187,8 +197,6 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyleAttr: Int = 0
 
     /** Retrieves the view where accessibility actions happen. */
     override fun getViewForAccessibility(): View = widgetView
-
-    fun containsControllerTouch(ev: MotionEvent): Boolean = pointInFrame(ev.x, ev.y)
 
     /** Touch is in drag-layer coordinates. A rotated frame's layout box is not its outline. */
     private fun pointInFrame(x: Float, y: Float): Boolean {
@@ -209,21 +217,12 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyleAttr: Int = 0
         return localX >= 0f && localY >= 0f && localX < width && localY < height
     }
 
-    /** Closes the frame and forwards the touch the way an outside tap on the frame would. */
-    fun handleOutsideControllerTouch(ev: MotionEvent): Boolean {
-        close(/* animate= */ false)
-        val popup = PopupContainer.getOpen(launcher)
-        return popupTouchHandler.handleTouchEvent(popup, ev)
-    }
-
     override fun handleClose(animate: Boolean) {
         try {
             Trace.beginSection("closeAppWidgetResizeFrame")
             rotateHandles?.let { handles ->
                 rotateHandles = null
-                if (handles.isOpen) {
-                    handles.close(/* animate= */ false)
-                }
+                handles.detach()
             }
             if (mIsOpen) {
                 resizeManager.finish()
@@ -418,7 +417,7 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyleAttr: Int = 0
                     WorkspaceFreeMode.isEnabled(widgetView.context) &&
                         info?.container == Favorites.CONTAINER_DESKTOP
                 ) {
-                    rotateHandles = FreeWidgetRotateHandles.show(this, widgetView)
+                    rotateHandles = FreeWidgetRotateHandles.attach(this, widgetView)
                 }
                 dragLayer.post { onNewResizeRequest(resizeManager.getCurrentWidgetBounds()) }
             }
