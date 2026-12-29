@@ -484,6 +484,11 @@ public class DragController implements DragDriver.EventListener, TouchController
         return mIsInPreDrag;
     }
 
+    @Nullable
+    public FreeModeDragSession getFreeDragSession() {
+        return null;
+    }
+
     /**
      * Stop dragging without dropping.
      */

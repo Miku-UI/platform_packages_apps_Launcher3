@@ -350,6 +350,12 @@ public class ItemInfo {
         freeY = WorkspaceFreeMode.UNSET;
     }
 
+    public void clearFreeTransform() {
+        clearFreePosition();
+        freeScale = WorkspaceFreeMode.DEFAULT_ICON_SCALE;
+        freeRotation = WorkspaceFreeMode.DEFAULT_ICON_ROTATION;
+    }
+
     /**
      * Write the fields of this item to the DB
      */

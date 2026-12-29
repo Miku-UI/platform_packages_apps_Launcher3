@@ -117,6 +117,7 @@ import com.android.launcher3.dragndrop.DragLayer;
 import com.android.launcher3.dragndrop.DragOptions;
 import com.android.launcher3.dragndrop.DragView;
 import com.android.launcher3.dragndrop.DraggableView;
+import com.android.launcher3.dragndrop.FreeModeDragSession;
 import com.android.launcher3.dragndrop.LauncherDragController;
 import com.android.launcher3.dragndrop.ResizeParams;
 import com.android.launcher3.dragndrop.SpringLoadedDragController;
@@ -1874,7 +1875,9 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
 
         mDragInfo = cellInfo;
         // A scaled or rotated icon stays on the workspace. The drag bitmap would clip it.
-        if (!WorkspaceFreeMode.viewIsTransformed(child)) {
+        if (!(child instanceof FreeIconTransformHost
+                && WorkspaceFreeMode.isEnabled(mLauncher)
+                && WorkspaceFreeMode.viewIsTransformed(child))) {
             child.setVisibility(INVISIBLE);
         }
 
@@ -2467,6 +2470,11 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
             if (fi.acceptDrop(d.dragInfo)) {
                 mStatsLogManager.logger().withItemInfo(fi.mInfo).withInstanceId(d.logInstanceId)
                         .log(LauncherEvent.LAUNCHER_ITEM_DROP_COMPLETED_ON_FOLDER_ICON);
+                d.dragInfo.clearFreeTransform();
+                WorkspaceFreeMode.resetViewTransform(newView);
+                if (d.dragView != null && d.dragView.getAlpha() == 0f) {
+                    d.dragView.setAlpha(1f);
+                }
                 fi.onDrop(d, false /* itemReturnedOnFailedDrop */);
                 // if the drag started here, we need to remove it from the workspace
                 if (!external) {
@@ -2569,6 +2577,12 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
             onDropExternal(touchXY, dropTargetLayout, d);
         } else {
             final View cell = mDragInfo.cell;
+            final FreeModeDragSession freeDragSession = getFreeDragSession();
+            final boolean wasTransformedDrag =
+                    (freeDragSession != null && freeDragSession.isActiveFor(cell))
+                            || (cell instanceof FreeIconTransformHost
+                                    && WorkspaceFreeMode.isEnabled(mLauncher)
+                                    && WorkspaceFreeMode.viewIsTransformed(cell));
             if (mDragInfo != null) {
                 int sourceScreenId = mDragInfo.screenId;
                 int sourcePageIndex = getPageIndexForScreenId(sourceScreenId);
@@ -2582,13 +2596,14 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
             boolean droppedOnOriginalCellDuringTransition = false;
             if (dropTargetLayout != null && !d.cancelled) {
                 // Move internally
-                boolean hasMovedLayouts = (getParentCellLayoutForView(cell) != dropTargetLayout);
                 boolean hasMovedIntoHotseat = mLauncher.isHotseatLayout(dropTargetLayout);
-                if (hasMovedIntoHotseat) {
-                    WorkspaceFreeMode.abandonTransformedDrag(cell);
+                if (hasMovedIntoHotseat && freeDragSession != null) {
+                    freeDragSession.cancel(cell);
                 }
+                boolean hasMovedLayouts = (getParentCellLayoutForView(cell) != dropTargetLayout);
                 boolean placedTransformed = !hasMovedIntoHotseat
-                        && WorkspaceFreeMode.placeTransformedDrag(
+                        && freeDragSession != null
+                        && freeDragSession.place(
                                 cell, dropTargetLayout, d.dragInfo,
                                 getCellLayoutId(dropTargetLayout));
                 if (placedTransformed) {
@@ -2613,9 +2628,9 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
                     // icon that is actually under the finger.
                     float[] folderPoint = mDragViewVisualCenter;
                     if (placedTransformed) {
-                        folderPoint = new float[] {
-                                cell.getX() + cell.getWidth() / 2f,
-                                cell.getY() + cell.getHeight() / 2f};
+                        folderPoint = new float[2];
+                        WorkspaceFreeMode.getDropTargetCenter(
+                                dropTargetLayout, cell, folderPoint);
                     }
                     View dropOver = WorkspaceFreeMode.findDropOverView(dropTargetLayout,
                             folderPoint[0], folderPoint[1], cell);
@@ -2674,16 +2689,13 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
                             cell, mTargetCell, resultSpan, CellLayout.MODE_ON_DROP);
                 }
                 if (freeLayout) {
-                    if (!placedTransformed
-                            && !WorkspaceFreeMode.commitTransformedDrag(item, cell)) {
+                    if (!placedTransformed) {
                         WorkspaceFreeMode.setFromVisualCenter(item, dropTargetLayout,
                                 mDragViewVisualCenter[0], mDragViewVisualCenter[1], spanX, spanY,
                                 cell);
                     }
                     mTargetCell[0] = item.cellX;
                     mTargetCell[1] = item.cellY;
-                } else {
-                    item.clearFreePosition();
                 }
 
                 boolean foundCell = mTargetCell[0] >= 0 && mTargetCell[1] >= 0;
@@ -2715,6 +2727,11 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
                         info.freeScale = item.freeScale;
                         info.freeRotation = item.freeRotation;
                     }
+                    if (!freeLayout) {
+                        item.clearFreeTransform();
+                        info.clearFreeTransform();
+                        WorkspaceFreeMode.resetViewTransform(cell);
+                    }
                     if (freeLayout
                             && cell.getLayoutParams() instanceof CellLayoutLayoutParams curLp
                             && curLp.cellHSpan > 0 && curLp.cellVSpan > 0) {
@@ -2722,6 +2739,12 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
                         item.spanY = curLp.cellVSpan;
                         info.spanX = curLp.cellHSpan;
                         info.spanY = curLp.cellVSpan;
+                    }
+                    if (freeLayout) {
+                        WorkspaceFreeMode.prepareFrontRank(dropTargetLayout, info);
+                        if (item != info) {
+                            item.rank = info.rank;
+                        }
                     }
                     mLauncher.getModelWriter().modifyItemInDatabase(info, container, screenId,
                             mTargetCell[0], mTargetCell[1], item.spanX, item.spanY);
@@ -2739,7 +2762,7 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
                                 info.spanX, info.spanY);
                     }
                     if (freeLayout) {
-                        WorkspaceFreeMode.bringDroppedToFront(dropTargetLayout, cell);
+                        WorkspaceFreeMode.bringViewToFront(dropTargetLayout, cell);
                     }
 
                     // update the item's position after drop
@@ -2776,6 +2799,9 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
                     layout.markCellsAsOccupiedForView(cell);
                 }
             } else {
+                if (freeDragSession != null) {
+                    freeDragSession.cancel(cell);
+                }
                 // When drag is cancelled, reattach content view back to its original parent.
                 if (cell instanceof LauncherAppWidgetHostView) {
                     d.dragView.detachContentView(/* reattachToPreviousParent= */ true);
@@ -2822,7 +2848,9 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
                     int animationType = resizeOnDrop ? ANIMATE_INTO_POSITION_AND_RESIZE :
                             ANIMATE_INTO_POSITION_AND_DISAPPEAR;
                     animateWidgetDrop(info, parent, d.dragView, null, animationType, cell, false);
-                } else if (WorkspaceFreeMode.viewIsTransformed(cell)) {
+                } else if (wasTransformedDrag || (cell instanceof FreeIconTransformHost
+                        && WorkspaceFreeMode.isEnabled(mLauncher)
+                        && WorkspaceFreeMode.viewIsTransformed(cell))) {
                     // The icon already sits where the finger left it.
                     d.deferDragViewCleanupPostAnimation = false;
                     cell.setVisibility(VISIBLE);
@@ -3341,10 +3369,14 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
     }
 
     private boolean freeTransformedDrag(DragObject d) {
-        if (!WorkspaceFreeMode.isEnabled(mLauncher) || !(d.originalView instanceof View)) {
-            return false;
-        }
-        return WorkspaceFreeMode.viewIsTransformed((View) d.originalView);
+        return d.originalView instanceof FreeIconTransformHost
+                && WorkspaceFreeMode.isEnabled(mLauncher)
+                && WorkspaceFreeMode.viewIsTransformed((View) d.originalView);
+    }
+
+    @Nullable
+    private FreeModeDragSession getFreeDragSession() {
+        return mDragController != null ? mDragController.getFreeDragSession() : null;
     }
 
     /**
@@ -3707,7 +3739,9 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
                 info.clearFreePosition();
             } else {
                 cellLayout.findCellForSpan(mTargetCell, 1, 1);
-                if (!freeLayout) {
+                if (freeLayout) {
+                    info.rank = WorkspaceFreeMode.nextDesktopRank(cellLayout);
+                } else {
                     info.clearFreePosition();
                 }
             }
@@ -3728,19 +3762,10 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
             addInScreen(view, container, screenId, mTargetCell[0], mTargetCell[1],
                     info.spanX, info.spanY);
             if (freeLayout) {
-                WorkspaceFreeMode.bringDroppedToFront(cellLayout, view);
+                WorkspaceFreeMode.bringViewToFront(cellLayout, view);
             }
             cellLayout.onDropChild(view);
-            if (freeLayout && touchXY != null) {
-                cellLayout.getShortcutsAndWidgets().measureChild(view);
-                WorkspaceFreeMode.setFromVisualCenter(info, cellLayout,
-                        mDragViewVisualCenter[0], mDragViewVisualCenter[1],
-                        info.spanX, info.spanY, view);
-                cellLayout.getShortcutsAndWidgets().measureChild(view);
-                mLauncher.getModelWriter().updateItemInDatabase(info);
-            } else {
-                cellLayout.getShortcutsAndWidgets().measureChild(view);
-            }
+            cellLayout.getShortcutsAndWidgets().measureChild(view);
 
             if (d.dragView != null) {
                 // We wrap the animation call in the temporary set and reset of the current
@@ -4002,12 +4027,18 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
      */
     public void onDropCompleted(final @Nullable View target, final DragObject d,
                                 final boolean success) {
+        FreeModeDragSession freeDragSession = getFreeDragSession();
         if (success) {
             if (target != this && d.originalDragInfo != null) {
+                if (mDragInfo != null && freeDragSession != null) {
+                    freeDragSession.cancel(mDragInfo.cell);
+                }
                 bindItemRemoved(d.originalDragInfo);
             }
         } else if (mDragInfo != null) {
-            WorkspaceFreeMode.cancelTransformedDrag(mDragInfo.cell);
+            if (freeDragSession != null) {
+                freeDragSession.cancel(mDragInfo.cell);
+            }
             // When drag is cancelled, reattach content view back to its original parent.
             if (mDragInfo.cell instanceof LauncherAppWidgetHostView && d.dragView != null) {
                 d.dragView.detachContentView(/* reattachToPreviousParent= */ true);

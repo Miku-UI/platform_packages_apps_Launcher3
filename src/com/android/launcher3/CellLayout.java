@@ -153,8 +153,9 @@ public class CellLayout extends ViewGroup {
 
     @Thunk final ArrayMap<CellLayoutLayoutParams, Animator> mReorderAnimators = new ArrayMap<>();
     @Thunk final ArrayMap<Reorderable, ReorderPreviewAnimation> mShakeAnimators = new ArrayMap<>();
-    /** Bumped when a reorder animation replaces another, so the old one does not clear the offset. */
-    private int mReorderAnimGeneration;
+    /** Bumped per child when a reorder animation replaces another. */
+    private final ArrayMap<CellLayoutLayoutParams, Integer> mReorderAnimGenerations =
+            new ArrayMap<>();
 
     private boolean mItemPlacementDirty = false;
 
@@ -1108,7 +1109,8 @@ public class CellLayout extends ViewGroup {
 
         if (clc.indexOfChild(child) != -1 && (child instanceof Reorderable item)) {
             final CellLayoutLayoutParams lp = (CellLayoutLayoutParams) child.getLayoutParams();
-            final int generation = ++mReorderAnimGeneration;
+            final int generation = mReorderAnimGenerations.getOrDefault(lp, 0) + 1;
+            mReorderAnimGenerations.put(lp, generation);
 
             // We cancel any existing animations
             if (mReorderAnimators.containsKey(lp)) {
@@ -1153,6 +1155,7 @@ public class CellLayout extends ViewGroup {
             // Exit early if we're not actually moving the view
             if (finalPreviewOffsetX == 0 && finalPreviewOffsetY == 0
                     && initPreviewOffsetX == 0 && initPreviewOffsetY == 0) {
+                mReorderAnimGenerations.remove(lp);
                 lp.isLockedToGrid = true;
                 item.getTranslateDelegate()
                         .setTranslation(INDEX_REORDER_PREVIEW_OFFSET, 0, 0);
@@ -1178,10 +1181,14 @@ public class CellLayout extends ViewGroup {
                     if (mReorderAnimators.get(lp) == va) {
                         mReorderAnimators.remove(lp);
                     }
+                    Integer currentGen = mReorderAnimGenerations.get(lp);
                     // A newer animation owns the offset. A cancel with no successor must not
                     // leave the icon translated, or it stays visually in the wrong cell.
-                    if (cancelled && generation != mReorderAnimGeneration) {
+                    if (cancelled && (currentGen == null || currentGen != generation)) {
                         return;
+                    }
+                    if (currentGen != null && currentGen == generation) {
+                        mReorderAnimGenerations.remove(lp);
                     }
                     lp.isLockedToGrid = true;
                     item.getTranslateDelegate()

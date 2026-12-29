@@ -51,6 +51,7 @@ public class LauncherDragController extends DragController {
 
     private final FlingToDeleteHelper mFlingToDeleteHelper;
     private final Launcher mLauncher;
+    private final FreeModeDragSession mFreeDragSession = new FreeModeDragSession();
     /** Time for the shortcut menu to finish opening before the second hold is counted. */
     private static final long MENU_OPEN_ALLOWANCE_MS = 500;
 
@@ -108,17 +109,16 @@ public class LauncherDragController extends DragController {
     }
 
     @Override
+    public FreeModeDragSession getFreeDragSession() {
+        return mFreeDragSession;
+    }
+
+    @Override
     protected void handleMoveEvent(int x, int y) {
-        boolean wasPreDrag = mIsInPreDrag;
         super.handleMoveEvent(x, y);
-        if (mDragObject == null || !(mDragObject.originalView instanceof View icon)) {
-            return;
-        }
-        if (wasPreDrag && !mIsInPreDrag) {
-            WorkspaceFreeMode.beginTransformedDrag(icon, x, y);
-        }
-        if (!mIsInPreDrag) {
-            WorkspaceFreeMode.followTransformedDrag(icon, x, y);
+        if (!mIsInPreDrag && mDragObject != null
+                && mDragObject.originalView instanceof View icon) {
+            mFreeDragSession.follow(icon, x, y);
         }
     }
 
@@ -149,6 +149,11 @@ public class LauncherDragController extends DragController {
     protected void callOnDragStart() {
         FreeModeTransformFrame.dismiss(mLauncher);
         super.callOnDragStart();
+        if (WorkspaceFreeMode.isEnabled(mLauncher)
+                && mDragObject != null
+                && mDragObject.originalView instanceof View icon) {
+            mFreeDragSession.begin(icon, mLastTouch.x, mLastTouch.y);
+        }
     }
 
     /**
@@ -236,6 +241,7 @@ public class LauncherDragController extends DragController {
     @Override
     protected void endDrag() {
         super.endDrag();
+        mFreeDragSession.cancelActive();
         mFlingToDeleteHelper.releaseVelocityTracker();
     }
 

@@ -19,13 +19,10 @@ package com.android.launcher3;
 import android.content.Context;
 import android.graphics.Rect;
 import android.view.View;
-import android.view.ViewGroup;
 
 import androidx.annotation.Nullable;
 
 import com.android.launcher3.LauncherSettings.Favorites;
-import com.android.launcher3.views.ActivityContext;
-import com.android.launcher3.views.BaseDragLayer;
 import com.android.launcher3.popup.IconViewController;
 import com.android.launcher3.celllayout.CellLayoutLayoutParams;
 import com.android.launcher3.dragndrop.DraggableView;
@@ -55,19 +52,6 @@ public final class WorkspaceFreeMode {
     private static final int NORM = 10000;
     /** Center-to-center distance as a fraction of the icon's visual size. */
     private static final float FOLDER_OVERLAP = 0.2f;
-    private static final String TAG = "WorkspaceFreeMode";
-
-    /** The icon currently following the finger, hosted on the drag layer. */
-    private static View sDragView;
-    private static ShortcutAndWidgetContainer sParent;
-    private static int sIndex;
-    private static CellLayoutLayoutParams sLp;
-    private static float sBaseTx;
-    private static float sBaseTy;
-    private static int sOriginX;
-    private static int sOriginY;
-    private static float sScreenX;
-    private static float sScreenY;
 
     private WorkspaceFreeMode() {}
 
@@ -136,11 +120,18 @@ public final class WorkspaceFreeMode {
                     offsetY = visual.centerY();
                 }
             } else if (dv.getViewType() == DraggableView.DRAGGABLE_ICON) {
-                int iconSize = layout.mActivity.getDeviceProfile().getWorkspaceProfile()
-                        .getIconSizePx();
+                DeviceProfile dp = layout.mActivity.getDeviceProfile();
+                int iconSize = dp.getWorkspaceProfile().getIconSizePx();
                 int mw = droppedView.getMeasuredWidth();
                 offsetX = (mw > 0 ? mw : itemW) / 2f;
-                offsetY = droppedView.getPaddingTop() + iconSize / 2f;
+                int paddingTop = droppedView.getPaddingTop();
+                if (paddingTop == 0 && droppedView.getMeasuredHeight() == 0) {
+                    int configuredPadY = dp.getWorkspaceProfile().getCellYPaddingPx();
+                    paddingTop = configuredPadY >= 0
+                            ? configuredPadY
+                            : (int) Math.max(0, (itemH - container.getCellContentHeight()) / 2f);
+                }
+                offsetY = paddingTop + iconSize / 2f;
             }
             // getVisualCenter is DragView origin + iconSize/2; the icon in the bitmap starts
             // at blur/2, matching animateViewIntoPosition.
@@ -163,139 +154,6 @@ public final class WorkspaceFreeMode {
         int stepY = Math.max(1, layout.getCellHeight() + layout.mBorderSpace.y);
         info.cellX = Utilities.boundToRange(x / stepX, 0, Math.max(0, layout.getCountX() - spanX));
         info.cellY = Utilities.boundToRange(y / stepY, 0, Math.max(0, layout.getCountY() - spanY));
-    }
-
-    /**
-     * Hosts the icon on the drag layer so a page snap cannot scroll it out of view.
-     * The drag bitmap stays hidden; this view keeps its scale, rotation, and label.
-     */
-    public static void beginTransformedDrag(View view, int dragLayerX, int dragLayerY) {
-        if (!viewIsTransformed(view) || sDragView != null) {
-            return;
-        }
-        if (!(view.getParent() instanceof ShortcutAndWidgetContainer)
-                || !(view.getLayoutParams() instanceof CellLayoutLayoutParams)) {
-            return;
-        }
-        ShortcutAndWidgetContainer parent = (ShortcutAndWidgetContainer) view.getParent();
-        CellLayoutLayoutParams lp = (CellLayoutLayoutParams) view.getLayoutParams();
-        int width = Math.max(1, view.getWidth() > 0 ? view.getWidth() : view.getMeasuredWidth());
-        int height = Math.max(1,
-                view.getHeight() > 0 ? view.getHeight() : view.getMeasuredHeight());
-        BaseDragLayer<?> layer = ActivityContext.lookupContext(view.getContext()).getDragLayer();
-        float[] origin = new float[] {view.getX(), view.getY()};
-        layer.getDescendantCoordRelativeToSelf(parent, origin);
-
-        sDragView = view;
-        sParent = parent;
-        sIndex = parent.indexOfChild(view);
-        sLp = lp;
-        sBaseTx = view.getTranslationX();
-        sBaseTy = view.getTranslationY();
-        sOriginX = dragLayerX;
-        sOriginY = dragLayerY;
-        sScreenX = origin[0];
-        sScreenY = origin[1];
-
-        parent.removeView(view);
-        view.setTranslationX(0f);
-        view.setTranslationY(0f);
-        BaseDragLayer.LayoutParams dlp = new BaseDragLayer.LayoutParams(width, height);
-        dlp.ignoreInsets = true;
-        dlp.customPosition = true;
-        dlp.width = width;
-        dlp.height = height;
-        moveOnDragLayer(view, layer, dlp, Math.round(sScreenX), Math.round(sScreenY));
-    }
-
-    public static void followTransformedDrag(View view, int dragLayerX, int dragLayerY) {
-        if (view == null || view != sDragView
-                || !(view.getLayoutParams() instanceof BaseDragLayer.LayoutParams)) {
-            return;
-        }
-        BaseDragLayer.LayoutParams dlp = (BaseDragLayer.LayoutParams) view.getLayoutParams();
-        int x = Math.round(sScreenX + (dragLayerX - sOriginX));
-        int y = Math.round(sScreenY + (dragLayerY - sOriginY));
-        BaseDragLayer<?> layer = ActivityContext.lookupContext(view.getContext()).getDragLayer();
-        moveOnDragLayer(view, layer, dlp, x, y);
-    }
-
-    /**
-     * Drop landed on {@code target}. Puts the icon back in that page at the position under
-     * the finger and writes {@code freeX}/{@code freeY}.
-     */
-    public static boolean placeTransformedDrag(View view, CellLayout target, ItemInfo info,
-            int screenId) {
-        if (view == null || view != sDragView || target == null || target instanceof Hotseat) {
-            return false;
-        }
-        ShortcutAndWidgetContainer container = target.getShortcutsAndWidgets();
-        BaseDragLayer<?> layer = ActivityContext.lookupContext(view.getContext()).getDragLayer();
-        float[] local = new float[] {view.getX(), view.getY()};
-        layer.mapCoordInSelfToDescendant(container, local);
-        // A snap still in progress leaves the page short of its resting scroll. Keep the
-        // icon where it looks now, once that scroll finishes.
-        if (target.getParent() instanceof Workspace workspace) {
-            int index = workspace.indexOfChild(target);
-            if (index >= 0) {
-                local[0] += workspace.getScrollForPage(index) - workspace.getScrollX();
-            }
-        }
-        attachToContainer(view, container, -1);
-        writeFreePosition(info, view, container, target, Math.round(local[0]), Math.round(local[1]),
-                screenId);
-        container.measureChild(view);
-        container.layoutChild(view);
-        clearDragState();
-        return true;
-    }
-
-    /** Drop landed while the icon is still in its original page. */
-    public static boolean commitTransformedDrag(ItemInfo info, View view) {
-        if (view == null || view != sDragView
-                || !(view.getParent() instanceof ShortcutAndWidgetContainer)) {
-            return false;
-        }
-        ShortcutAndWidgetContainer container = (ShortcutAndWidgetContainer) view.getParent();
-        if (!(container.getParent() instanceof CellLayout)) {
-            return false;
-        }
-        CellLayout layout = (CellLayout) container.getParent();
-        ItemInfo tag = info;
-        if (view.getTag() instanceof ItemInfo item) {
-            tag = item;
-        }
-        if (tag == null) {
-            return false;
-        }
-        int layoutW = Math.max(1, container.getMeasuredWidth());
-        int layoutH = Math.max(1, container.getMeasuredHeight());
-        int x = Math.round(view.getX());
-        int y = Math.round(view.getY());
-        int itemW = view.getWidth() > 0 ? view.getWidth() : view.getMeasuredWidth();
-        int itemH = view.getHeight() > 0 ? view.getHeight() : view.getMeasuredHeight();
-        x = Utilities.boundToRange(x, 0, Math.max(0, layoutW - itemW));
-        y = Utilities.boundToRange(y, 0, Math.max(0, layoutH - itemH));
-        tag.freeX = toNorm(x, layoutW);
-        tag.freeY = toNorm(y, layoutH);
-        int stepX = Math.max(1, layout.getCellWidth() + layout.mBorderSpace.x);
-        int stepY = Math.max(1, layout.getCellHeight() + layout.mBorderSpace.y);
-        int spanX = tag.spanX > 0 ? tag.spanX : 1;
-        int spanY = tag.spanY > 0 ? tag.spanY : 1;
-        tag.cellX = Utilities.boundToRange(x / stepX, 0, Math.max(0, layout.getCountX() - spanX));
-        tag.cellY = Utilities.boundToRange(y / stepY, 0, Math.max(0, layout.getCountY() - spanY));
-        if (info != null && info != tag) {
-            info.freeX = tag.freeX;
-            info.freeY = tag.freeY;
-            info.cellX = tag.cellX;
-            info.cellY = tag.cellY;
-        }
-        view.setTranslationX(0f);
-        view.setTranslationY(0f);
-        container.measureChild(view);
-        container.layoutChild(view);
-        clearDragState();
-        return true;
     }
 
     /**
@@ -353,55 +211,7 @@ public final class WorkspaceFreeMode {
         container.layoutChild(view);
     }
 
-    /** The icon left the drag layer by some other drop path. Forget the host. */
-    public static void abandonTransformedDrag(View view) {
-        if (view != null && view == sDragView) {
-            clearDragState();
-        }
-    }
-
-    /** Drag ended without a new position. Put the icon back on its original page. */
-    public static void cancelTransformedDrag(View view) {
-        if (view == null || view != sDragView || sParent == null) {
-            clearDragState();
-            return;
-        }
-        attachToContainer(view, sParent, sIndex);
-        view.setTranslationX(sBaseTx);
-        view.setTranslationY(sBaseTy);
-        sParent.measureChild(view);
-        sParent.layoutChild(view);
-        clearDragState();
-    }
-
-    private static void moveOnDragLayer(View view, BaseDragLayer<?> layer,
-            BaseDragLayer.LayoutParams lp, int x, int y) {
-        lp.x = x;
-        lp.y = y;
-        if (view.getParent() != layer) {
-            layer.addView(view, lp);
-        }
-        int width = Math.max(1, lp.width);
-        int height = Math.max(1, lp.height);
-        view.layout(x, y, x + width, y + height);
-    }
-
-    private static void attachToContainer(View view, ShortcutAndWidgetContainer container,
-            int index) {
-        if (view.getParent() instanceof ViewGroup parent) {
-            parent.removeView(view);
-        }
-        view.setTranslationX(0f);
-        view.setTranslationY(0f);
-        view.setLayoutParams(sLp);
-        int at = index;
-        if (at < 0 || at > container.getChildCount()) {
-            at = container.getChildCount();
-        }
-        container.addView(view, at, sLp);
-    }
-
-    private static void writeFreePosition(ItemInfo info, View view,
+    public static void writeFreePosition(@Nullable ItemInfo info, View view,
             ShortcutAndWidgetContainer container, CellLayout layout, int x, int y, int screenId) {
         ItemInfo tag = info;
         if (view.getTag() instanceof ItemInfo item) {
@@ -442,11 +252,17 @@ public final class WorkspaceFreeMode {
         }
     }
 
-    private static void clearDragState() {
-        sDragView = null;
-        sParent = null;
-        sLp = null;
-        sIndex = -1;
+    public static void resetViewTransform(@Nullable View view) {
+        if (view == null) {
+            return;
+        }
+        if (view instanceof FreeIconTransformHost host) {
+            host.setFreeIconTransform(DEFAULT_ICON_SCALE, DEFAULT_ICON_ROTATION);
+        } else {
+            view.setScaleX(DEFAULT_ICON_SCALE);
+            view.setScaleY(DEFAULT_ICON_SCALE);
+            view.setRotation(DEFAULT_ICON_ROTATION);
+        }
     }
 
     public static void setFromView(ItemInfo info, View view) {
@@ -490,7 +306,8 @@ public final class WorkspaceFreeMode {
         View best = null;
         float bestDist = Float.MAX_VALUE;
         float[] center = new float[2];
-        for (int i = 0; i < container.getChildCount(); i++) {
+        Rect bounds = new Rect();
+        for (int i = container.getChildCount() - 1; i >= 0; i--) {
             View child = container.getChildAt(i);
             if (child == ignore || child.getId() == R.id.search_container_workspace) {
                 continue;
@@ -499,9 +316,9 @@ public final class WorkspaceFreeMode {
                     && dv.getViewType() == DraggableView.DRAGGABLE_WIDGET) {
                 continue;
             }
-            getDropTargetCenter(layout, child, center);
+            getDropTargetCenter(layout, child, center, bounds);
             float dist = (float) Math.hypot(cellLayoutX - center[0], cellLayoutY - center[1]);
-            if (dist < folderCreationRadius(layout, child) && dist < bestDist) {
+            if (dist < folderCreationRadius(layout, child, bounds) && dist < bestDist) {
                 bestDist = dist;
                 best = child;
             }
@@ -511,28 +328,35 @@ public final class WorkspaceFreeMode {
 
     /** Folder drop only when the drag center is almost on top of the target icon. */
     public static float folderCreationRadius(CellLayout layout, View dropOver) {
+        return folderCreationRadius(layout, dropOver, new Rect());
+    }
+
+    private static float folderCreationRadius(CellLayout layout, View dropOver, Rect scratch) {
         int size = layout.mActivity.getDeviceProfile().getWorkspaceProfile().getIconSizePx();
         if (dropOver instanceof DraggableView dv
                 && dv.getViewType() == DraggableView.DRAGGABLE_ICON) {
-            Rect icon = new Rect();
-            dv.getWorkspaceVisualDragBounds(icon);
-            if (icon.width() > 0 && icon.height() > 0) {
-                size = Math.min(icon.width(), icon.height());
+            dv.getWorkspaceVisualDragBounds(scratch);
+            if (scratch.width() > 0 && scratch.height() > 0) {
+                size = Math.min(scratch.width(), scratch.height());
             }
         }
         return size * FOLDER_OVERLAP;
     }
 
     public static void getDropTargetCenter(CellLayout layout, View child, float[] out) {
+        getDropTargetCenter(layout, child, out, new Rect());
+    }
+
+    private static void getDropTargetCenter(CellLayout layout, View child, float[] out,
+            Rect scratch) {
         ShortcutAndWidgetContainer container = layout.getShortcutsAndWidgets();
         float left = container.getLeft() + child.getX();
         float top = container.getTop() + child.getY();
         if (child instanceof DraggableView dv
                 && dv.getViewType() == DraggableView.DRAGGABLE_ICON) {
-            Rect icon = new Rect();
-            dv.getWorkspaceVisualDragBounds(icon);
-            out[0] = left + icon.centerX();
-            out[1] = top + icon.centerY();
+            dv.getWorkspaceVisualDragBounds(scratch);
+            out[0] = left + scratch.centerX();
+            out[1] = top + scratch.centerY();
             return;
         }
         out[0] = left + child.getWidth() / 2f;
@@ -593,7 +417,17 @@ public final class WorkspaceFreeMode {
         return max + 1;
     }
 
-    public static void bringDroppedToFront(CellLayout layout, View child) {
+    public static void prepareFrontRank(CellLayout layout, @Nullable ItemInfo info) {
+        if (!isActive(layout) || info == null) {
+            return;
+        }
+        if (info.container == LauncherSettings.Favorites.CONTAINER_DESKTOP
+                || info.container <= 0) {
+            info.rank = nextDesktopRank(layout);
+        }
+    }
+
+    public static void bringViewToFront(CellLayout layout, @Nullable View child) {
         if (!isActive(layout) || child == null
                 || child.getId() == R.id.search_container_workspace) {
             return;
@@ -602,10 +436,16 @@ public final class WorkspaceFreeMode {
         if (child.getParent() == container) {
             container.bringChildToFront(child);
         }
-        if (child.getTag() instanceof ItemInfo info
-                && (info.container == LauncherSettings.Favorites.CONTAINER_DESKTOP
-                        || info.container <= 0)) {
-            info.rank = nextDesktopRank(layout);
+    }
+
+    public static void bringDroppedToFront(CellLayout layout, View child) {
+        if (!isActive(layout) || child == null
+                || child.getId() == R.id.search_container_workspace) {
+            return;
+        }
+        bringViewToFront(layout, child);
+        if (child.getTag() instanceof ItemInfo info) {
+            prepareFrontRank(layout, info);
         }
     }
 
