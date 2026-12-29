@@ -17,10 +17,7 @@
 package com.android.launcher3;
 
 import android.content.Context;
-import android.database.Cursor;
-import android.database.sqlite.SQLiteDatabase;
 import android.graphics.Rect;
-import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
 
@@ -31,13 +28,9 @@ import com.android.launcher3.popup.IconViewController;
 import com.android.launcher3.celllayout.CellLayoutLayoutParams;
 import com.android.launcher3.dragndrop.DraggableView;
 import com.android.launcher3.folder.PreviewBackground;
-import com.android.launcher3.logging.FileLog;
 import com.android.launcher3.model.data.ItemInfo;
 import com.android.launcher3.util.MultiTranslateDelegate;
 import com.android.launcher3.widget.LauncherAppWidgetHostView;
-import com.android.launcher3.util.IntSet;
-
-import java.io.File;
 
 /**
  * Pixel placement for workspace icons and widgets when free layout is enabled.
@@ -50,7 +43,7 @@ import java.io.File;
  */
 public final class WorkspaceFreeMode {
 
-    public static final String PREF_KEY = "pref_workspace_free_mode";
+    public static final String PREF_KEY = LauncherPrefs.WORKSPACE_FREE_MODE_KEY;
     public static final String PREF_CLEAR_KEY = "pref_clear_workspace_free_mode";
     public static final int UNSET = -1;
     public static final float DEFAULT_ICON_SCALE = 1f;
@@ -85,7 +78,7 @@ public final class WorkspaceFreeMode {
     }
 
     public static boolean isEnabled(Context context) {
-        return LauncherPrefs.get(context).get(LauncherPrefs.WORKSPACE_FREE_MODE);
+        return LauncherPrefs.get(context).isWorkspaceFreeModeEnabled();
     }
 
     public static boolean isActive(CellLayout layout) {
@@ -606,80 +599,6 @@ public final class WorkspaceFreeMode {
                         || info.container <= 0)) {
             info.rank = nextDesktopRank(layout);
         }
-    }
-
-    public static String freeDbName(String baseDb) {
-        if (isFreeDb(baseDb)) {
-            return baseDb;
-        }
-        if (baseDb.endsWith(".db")) {
-            return baseDb.substring(0, baseDb.length() - 3) + "_free.db";
-        }
-        return baseDb + "_free";
-    }
-
-    public static String baseDbName(String dbName) {
-        if (dbName.endsWith("_free.db")) {
-            return dbName.substring(0, dbName.length() - "_free.db".length()) + ".db";
-        }
-        if (dbName.endsWith("_free")) {
-            return dbName.substring(0, dbName.length() - "_free".length());
-        }
-        return dbName;
-    }
-
-    public static boolean isFreeDb(String dbName) {
-        return dbName.endsWith("_free.db") || dbName.endsWith("_free");
-    }
-
-    public static String otherDbName(String dbName) {
-        return isFreeDb(dbName) ? baseDbName(dbName) : freeDbName(dbName);
-    }
-
-    public static boolean storeExists(Context context, String dbName) {
-        File file = context.getDatabasePath(dbName);
-        // A non-empty file is a store even if it cannot be opened right now. Returning false here
-        // would copy the original DB over it and drop free-layout items.
-        return file.exists() && file.length() > 0;
-    }
-
-    /** Snapshot {@code sourceDb} into {@code destName} only when dest does not already exist. */
-    public static void copyStore(Context context, SQLiteDatabase sourceDb, String destName) {
-        File dest = context.getDatabasePath(destName);
-        if (dest.exists() && dest.length() > 0) {
-            FileLog.d(TAG, "copyStore skipped, already exists: " + destName);
-            return;
-        }
-        if (dest.exists()) {
-            context.deleteDatabase(destName);
-        }
-        File parent = dest.getParentFile();
-        if (parent != null && !parent.exists() && !parent.mkdirs()) {
-            throw new IllegalStateException("Cannot create databases dir for " + destName);
-        }
-        String path = dest.getAbsolutePath().replace("'", "''");
-        sourceDb.execSQL("VACUUM INTO '" + path + "'");
-        FileLog.d(TAG, "Copied launcher store to " + destName);
-    }
-
-    public static IntSet widgetIdsInStore(Context context, String dbName) {
-        IntSet ids = new IntSet();
-        if (!storeExists(context, dbName)) {
-            return ids;
-        }
-        File file = context.getDatabasePath(dbName);
-        try (SQLiteDatabase db = SQLiteDatabase.openDatabase(file.getPath(), null,
-                SQLiteDatabase.OPEN_READONLY);
-             Cursor c = db.query(Favorites.TABLE_NAME, new String[]{Favorites.APPWIDGET_ID},
-                     Favorites.ITEM_TYPE + "=" + Favorites.ITEM_TYPE_APPWIDGET,
-                     null, null, null, null)) {
-            while (c.moveToNext()) {
-                ids.add(c.getInt(0));
-            }
-        } catch (Exception e) {
-            Log.w(TAG, "widgetIdsInStore failed for " + dbName, e);
-        }
-        return ids;
     }
 
     private static int spanWidth(CellLayout layout, int spanX) {

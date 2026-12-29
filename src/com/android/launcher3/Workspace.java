@@ -725,21 +725,8 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
 
         // Set the wallpaper dimensions when Launcher starts up
         setWallpaperDimension();
-        LauncherPrefs.get(getContext()).addListener(this::onWorkspaceFreeModePrefChanged,
-                LauncherPrefs.WORKSPACE_FREE_MODE);
         mLauncher.getActivityComponent().getItemDeleteHandler()
                 .setRestoreStateProvider(this::onPrepareToUndo);
-    }
-
-    private void onWorkspaceFreeModePrefChanged(String key) {
-        if (!WorkspaceFreeMode.PREF_KEY.equals(key)) {
-            return;
-        }
-        Executors.MODEL_EXECUTOR.execute(() -> {
-            mLauncher.getModel().getModelDbController().switchActiveStore();
-            Executors.MAIN_EXECUTOR.execute(() ->
-                    mLauncher.getModel().forceReload("workspace_free_mode"));
-        });
     }
 
     @NonNull

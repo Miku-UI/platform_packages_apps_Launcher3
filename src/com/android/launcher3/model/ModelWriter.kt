@@ -183,7 +183,12 @@ open class ModelWriter(
             reason: String?,
         ) {
             outChangeLog.itemsRemoved.add(info)
-            if (holder != null && !info.isCustomWidget && info.isWidgetIdAllocated) {
+            if (
+                holder != null &&
+                    !info.isCustomWidget &&
+                    info.isWidgetIdAllocated &&
+                    !model.modelDbController.isWidgetIdInSiblingStore(info.appWidgetId)
+            ) {
                 holder.deleteAppWidgetId(info.appWidgetId)
             }
             this.deleteItemFromDatabase(info, reason)

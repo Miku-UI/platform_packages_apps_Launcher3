@@ -33,7 +33,10 @@ import androidx.annotation.NonNull;
 import com.android.launcher3.icons.cache.CacheLookupFlag;
 import com.android.launcher3.model.data.ItemInfo;
 
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -372,48 +375,31 @@ public class LauncherSettings {
          * Adds free-layout columns to an existing favorites-style table without bumping schema.
          */
         public static void ensureFreePositionColumns(SQLiteDatabase db, String tableName) {
-            if (!tableExists(db, tableName)) {
+            if (db == null || db.isReadOnly()) {
                 return;
             }
-            ensureIntegerColumn(db, tableName, FREEX, -1);
-            ensureIntegerColumn(db, tableName, FREEY, -1);
-            ensureRealColumn(db, tableName, FREE_SCALE, 1);
-            ensureRealColumn(db, tableName, FREE_ROTATION, 0);
-        }
-
-        private static boolean tableExists(SQLiteDatabase db, String tableName) {
-            try (Cursor c = db.rawQuery(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
-                    new String[]{tableName})) {
-                return c.moveToFirst();
-            }
-        }
-
-        private static boolean hasColumn(SQLiteDatabase db, String tableName, String column) {
+            Set<String> columns = new HashSet<>();
             try (Cursor c = db.rawQuery("PRAGMA table_info(" + tableName + ")", null)) {
                 int nameIndex = c.getColumnIndex("name");
                 while (c.moveToNext()) {
-                    if (column.equalsIgnoreCase(c.getString(nameIndex))) {
-                        return true;
+                    String name = c.getString(nameIndex);
+                    if (name != null) {
+                        columns.add(name.toLowerCase(Locale.US));
                     }
                 }
             }
-            return false;
+            if (columns.isEmpty()) {
+                return;
+            }
+            ensureColumn(db, tableName, columns, FREEX, "INTEGER NOT NULL DEFAULT -1");
+            ensureColumn(db, tableName, columns, FREEY, "INTEGER NOT NULL DEFAULT -1");
+            ensureColumn(db, tableName, columns, FREE_SCALE, "REAL NOT NULL DEFAULT 1");
+            ensureColumn(db, tableName, columns, FREE_ROTATION, "REAL NOT NULL DEFAULT 0");
         }
 
-        private static void ensureIntegerColumn(SQLiteDatabase db, String tableName,
-                String column, int defaultValue) {
-            ensureColumn(db, tableName, column, "INTEGER NOT NULL DEFAULT " + defaultValue);
-        }
-
-        private static void ensureRealColumn(SQLiteDatabase db, String tableName,
-                String column, int defaultValue) {
-            ensureColumn(db, tableName, column, "REAL NOT NULL DEFAULT " + defaultValue);
-        }
-
-        private static void ensureColumn(SQLiteDatabase db, String tableName, String column,
-                String type) {
-            if (hasColumn(db, tableName, column)) {
+        private static void ensureColumn(SQLiteDatabase db, String tableName,
+                Set<String> existingColumns, String column, String type) {
+            if (existingColumns.contains(column.toLowerCase(Locale.US))) {
                 return;
             }
             try {

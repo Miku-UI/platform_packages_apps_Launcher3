@@ -55,6 +55,26 @@ constructor(@ApplicationContext private val encryptedContext: Context) {
             .getSharedPreferences(BOOT_AWARE_PREFS_KEY, MODE_PRIVATE)
     }
 
+    @Volatile private var workspaceFreeModeCached: Boolean? = null
+
+    private val workspaceFreeModeListener = LauncherPrefChangeListener { key ->
+        if (key == WORKSPACE_FREE_MODE_KEY) {
+            workspaceFreeModeCached = get(WORKSPACE_FREE_MODE)
+        }
+    }
+
+    val isWorkspaceFreeModeEnabled: Boolean
+        get() {
+            workspaceFreeModeCached?.let { return it }
+            return synchronized(this) {
+                workspaceFreeModeCached
+                    ?: run {
+                        addListener(workspaceFreeModeListener, WORKSPACE_FREE_MODE)
+                        get(WORKSPACE_FREE_MODE).also { workspaceFreeModeCached = it }
+                    }
+            }
+        }
+
     protected open fun getSharedPrefs(item: Item): SharedPreferences =
         item.run {
             if (encryptionType == EncryptionType.DEVICE_PROTECTED) deviceProtectedSharedPrefs
@@ -146,7 +166,18 @@ constructor(@ApplicationContext private val encryptedContext: Context) {
         val updatesPerPrefFile = updates.groupBy { getSharedPrefs(it.first) }.toMap()
 
         return updatesPerPrefFile.map { (sharedPref, itemList) ->
-            sharedPref.edit().apply { itemList.forEach { (item, value) -> putValue(item, value) } }
+            sharedPref.edit().apply {
+                itemList.forEach { (item, value) ->
+                    putValue(item, value)
+                    if (
+                        workspaceFreeModeCached != null &&
+                            item.sharedPrefKey == WORKSPACE_FREE_MODE_KEY &&
+                            value is Boolean
+                    ) {
+                        workspaceFreeModeCached = value
+                    }
+                }
+            }
         }
     }
 
@@ -237,7 +268,15 @@ constructor(@ApplicationContext private val encryptedContext: Context) {
 
         return itemsPerFile.map { (prefs, items) ->
             prefs.edit().also { editor ->
-                items.forEach { item -> editor.remove(item.sharedPrefKey) }
+                items.forEach { item ->
+                    editor.remove(item.sharedPrefKey)
+                    if (
+                        workspaceFreeModeCached != null &&
+                            item.sharedPrefKey == WORKSPACE_FREE_MODE_KEY
+                    ) {
+                        workspaceFreeModeCached = WORKSPACE_FREE_MODE.defaultValue
+                    }
+                }
             }
         }
     }

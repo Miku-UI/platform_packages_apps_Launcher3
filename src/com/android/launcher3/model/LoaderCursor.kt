@@ -517,7 +517,7 @@ constructor(
         if (item.hasFreePosition() || WorkspaceFreeMode.isEnabled(context)) {
             return true
         }
-        return WorkspaceFreeMode.isFreeDb(model.modelDbController.databaseName)
+        return FreeModeStore.isFreeDb(model.modelDbController.databaseName)
     }
 
     @AssistedFactory

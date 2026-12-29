@@ -120,7 +120,9 @@ public class DatabaseHelper extends SQLiteOpenHelper implements
         if (!schemaFile.exists()) {
             handleOneTimeDataUpgrade(db);
         }
-        Favorites.ensureFreePositionColumns(db, Favorites.TABLE_NAME);
+        if (!db.isReadOnly()) {
+            Favorites.ensureFreePositionColumns(db, Favorites.TABLE_NAME);
+        }
         DbDowngradeHelper.updateSchemaFile(schemaFile, SCHEMA_VERSION, mContext);
     }
 

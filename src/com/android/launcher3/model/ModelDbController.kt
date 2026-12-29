@@ -91,11 +91,22 @@ internal constructor(
                 lock.withLock {
                     helper = _openHelper
                     if (helper == null) {
-                        // Initialize the restore task before opening the DB
+                        // Initialize the restore task before opening the DB so restored favorites
+                        // are sanitized before they are cloned into the free-layout store.
+                        val restorePending = restoreDbTaskHandler.isPending()
                         val restoreTask = restoreDbTaskHandler.create()
-                        helper = openActiveStoreLocked()
+                        helper =
+                            if (restorePending) {
+                                createDatabaseHelper(forMigration = false, gridDbFile())
+                            } else {
+                                openActiveStoreLocked()
+                            }
                         _openHelper = helper
                         restoreTask.accept(this)
+                        if (restorePending && WorkspaceFreeMode.isEnabled(context)) {
+                            switchActiveStoreLocked()
+                            helper = _openHelper
+                        }
                     }
                 }
             }
@@ -114,18 +125,18 @@ internal constructor(
     private fun gridDbFile(): String = prefs.get(LauncherPrefs.DB_FILE).ifEmpty { idp.dbFile }
 
     private fun resolveActiveDbFile(gridDb: String = gridDbFile()): String =
-        if (WorkspaceFreeMode.isEnabled(context)) WorkspaceFreeMode.freeDbName(gridDb) else gridDb
+        if (WorkspaceFreeMode.isEnabled(context)) FreeModeStore.freeDbName(gridDb) else gridDb
 
     private fun openActiveStoreLocked(): DatabaseHelper {
         val gridDb = gridDbFile()
         val target = resolveActiveDbFile(gridDb)
         if (
             WorkspaceFreeMode.isEnabled(context) &&
-                !WorkspaceFreeMode.storeExists(context, target)
+                !FreeModeStore.storeExists(context, target)
         ) {
             val original = createDatabaseHelper(forMigration = false, gridDb)
             try {
-                WorkspaceFreeMode.copyStore(context, original.writableDatabase, target)
+                FreeModeStore.copyStore(context, original.writableDatabase, target)
             } catch (e: Exception) {
                 FileLog.e(TAG, "Failed to copy free-layout store", e)
                 return original
@@ -141,32 +152,37 @@ internal constructor(
      * Opens the grid or free-layout database matching the current preference. First enable copies
      * the original store when the free store is missing.
      */
-    @Synchronized
     @WorkerThread
     fun switchActiveStore() {
-        lock.withLock {
-            val target = resolveActiveDbFile()
-            if (openHelper.databaseName == target) {
-                return
-            }
-            if (
-                WorkspaceFreeMode.isEnabled(context) &&
-                    !WorkspaceFreeMode.storeExists(context, target)
-            ) {
+        lock.withLock { switchActiveStoreLocked() }
+    }
+
+    private fun switchActiveStoreLocked() {
+        val target = resolveActiveDbFile()
+        if (openHelper.databaseName == target) {
+            return
+        }
+        if (
+            WorkspaceFreeMode.isEnabled(context) &&
+                !FreeModeStore.storeExists(context, target)
+        ) {
+            if (prefs.get(getEmptyDbCreatedKey(openHelper.databaseName))) {
+                prefs.putSync(getEmptyDbCreatedKey(target).to(true))
+            } else {
                 try {
-                    WorkspaceFreeMode.copyStore(context, openHelper.writableDatabase, target)
+                    FreeModeStore.copyStore(context, openHelper.writableDatabase, target)
                 } catch (e: Exception) {
                     FileLog.e(TAG, "Failed to copy free-layout store", e)
                     return
                 }
             }
-            val oldHelper = openHelper
-            openHelper = createDatabaseHelper(forMigration = false, target)
-            if (openHelper !== oldHelper) {
-                oldHelper.close()
-            }
-            FileLog.d(TAG, "Switched launcher store to ${openHelper.databaseName}")
         }
+        val oldHelper = openHelper
+        openHelper = createDatabaseHelper(forMigration = false, target)
+        if (openHelper !== oldHelper) {
+            oldHelper.close()
+        }
+        FileLog.d(TAG, "Switched launcher store to ${openHelper.databaseName}")
     }
 
     /**
@@ -176,8 +192,8 @@ internal constructor(
     @WorkerThread
     fun clearFreeStore() {
         lock.withLock {
-            val freeName = WorkspaceFreeMode.freeDbName(gridDbFile())
-            if (openHelper.databaseName == freeName) {
+            val freeName = FreeModeStore.freeDbName(gridDbFile())
+            if (FreeModeStore.isFreeDb(openHelper.databaseName)) {
                 val gridHelper = createDatabaseHelper(forMigration = false, gridDbFile())
                 val oldHelper = openHelper
                 openHelper = gridHelper
@@ -198,8 +214,9 @@ internal constructor(
                 }
                 context.deleteDatabase(name)
             }
+            removeGhostWidgetsLocked()
             if (WorkspaceFreeMode.isEnabled(context)) {
-                switchActiveStore()
+                switchActiveStoreLocked()
             }
             FileLog.d(TAG, "Cleared free-layout store; open=${openHelper.databaseName}")
         }
@@ -294,10 +311,30 @@ internal constructor(
     /** Removes any widget which are present in the framework, but not in out internal DB */
     @WorkerThread
     fun removeGhostWidgets() {
-        val extraValid =
-            WorkspaceFreeMode.widgetIdsInStore(context, WorkspaceFreeMode.otherDbName(openHelper.databaseName))
+        lock.withLock { removeGhostWidgetsLocked() }
+    }
+
+    private fun removeGhostWidgetsLocked() {
+        val otherDb = FreeModeStore.otherDbName(openHelper.databaseName)
+        val extraValid = FreeModeStore.widgetIdsInStore(context, otherDb)
+        if (extraValid == null) {
+            FileLog.w(TAG, "Skip removeGhostWidgets; failed to read sibling store $otherDb")
+            return
+        }
         openHelper.removeGhostWidgets(openHelper.writableDatabase, extraValid)
     }
+
+    /**
+     * Returns whether [appWidgetId] is still referenced by the inactive sibling store, or could
+     * not be verified safely (fail closed to protect widgets in the other mode).
+     */
+    @WorkerThread
+    fun isWidgetIdInSiblingStore(appWidgetId: Int): Boolean =
+        lock.withLock {
+            val otherDb = FreeModeStore.otherDbName(openHelper.databaseName)
+            val siblingIds = FreeModeStore.widgetIdsInStore(context, otherDb)
+            siblingIds == null || siblingIds.contains(appWidgetId)
+        }
 
     /** Returns a new [SQLiteTransaction] */
     @WorkerThread
@@ -345,57 +382,157 @@ internal constructor(
         restoreEventLogger: LauncherRestoreEventLogger?,
         modelDelegate: ModelDelegate,
     ) {
-        if (shouldResetDb()) {
-            resetLauncherDb(restoreEventLogger)
-            return
-        }
+        lock.withLock {
+            if (shouldResetDb()) {
+                resetLauncherDb(restoreEventLogger)
+                return
+            }
 
-        val oldHelper = openHelper
+            val oldHelper = openHelper
 
-        try {
-            // This is the current grid we have, given by the mContext
-            val srcDeviceState = DeviceGridState(context)
-            // This is the state we want to migrate to that is given by the idp
-            val destDeviceState = DeviceGridState(idp)
+            try {
+                // This is the current grid we have, given by the mContext
+                val srcDeviceState = DeviceGridState(context)
+                // This is the state we want to migrate to that is given by the idp
+                val destDeviceState = DeviceGridState(idp)
 
-            val isAfterRestore = get(context).get(LauncherPrefs.IS_FIRST_LOAD_AFTER_RESTORE)
-            val gridSizeMigrationLogic = migrationLogicFactory.get()
+                val isAfterRestore = get(context).get(LauncherPrefs.IS_FIRST_LOAD_AFTER_RESTORE)
+                val gridSizeMigrationLogic = migrationLogicFactory.get()
 
-            // Check if the migration path from source to destination is valid before migrating.
-            val sourceGridMigrationOption = from(srcDeviceState.columns, srcDeviceState.rows)
-            val destinationGridMigrationOption = from(destDeviceState.columns, destDeviceState.rows)
-            if (
-                sourceGridMigrationOption != null &&
-                    destinationGridMigrationOption != null &&
-                    sourceGridMigrationOption.canMigrate(
-                        destinationGridMigrationOption,
-                        isAfterRestore,
+                // Check if the migration path from source to destination is valid before migrating.
+                val sourceGridMigrationOption = from(srcDeviceState.columns, srcDeviceState.rows)
+                val destinationGridMigrationOption = from(destDeviceState.columns, destDeviceState.rows)
+                if (
+                    sourceGridMigrationOption != null &&
+                        destinationGridMigrationOption != null &&
+                        sourceGridMigrationOption.canMigrate(
+                            destinationGridMigrationOption,
+                            isAfterRestore,
+                        )
+                ) {
+                    if (WorkspaceFreeMode.isEnabled(context)) {
+                        migrateWithFreeModeLocked(
+                            srcDeviceState,
+                            destDeviceState,
+                            gridSizeMigrationLogic,
+                            oldHelper,
+                            modelDelegate,
+                        )
+                    } else {
+                        migrateNormalAndCarryFreeLocked(
+                            srcDeviceState,
+                            destDeviceState,
+                            gridSizeMigrationLogic,
+                            oldHelper,
+                            modelDelegate,
+                        )
+                    }
+                } else {
+                    FileLog.e(
+                        TAG,
+                        ("Cannot migrate from source: " +
+                            srcDeviceState +
+                            " to destination: " +
+                            destDeviceState),
                     )
-            ) {
-                openHelper =
-                    createDatabaseHelper(forMigration = true, resolveActiveDbFile(destDeviceState.dbFile))
+                }
+            } catch (e: Exception) {
+                resetLauncherDb(restoreEventLogger)
+                throw Exception("attemptMigrateDb: Failed to migrate grid", e)
+            } finally {
+                if (openHelper !== oldHelper) {
+                    oldHelper.close()
+                }
+            }
+        }
+    }
+
+    private fun migrateWithFreeModeLocked(
+        srcDeviceState: DeviceGridState,
+        destDeviceState: DeviceGridState,
+        gridSizeMigrationLogic: GridSizeMigrationLogic,
+        oldHelper: DatabaseHelper,
+        modelDelegate: ModelDelegate,
+    ) {
+        val srcNormalDb = srcDeviceState.dbFile
+        val destNormalDb = destDeviceState.dbFile
+        if (
+            !srcNormalDb.isNullOrEmpty() &&
+                srcNormalDb != destNormalDb &&
+                FreeModeStore.storeExists(context, srcNormalDb)
+        ) {
+            val oldNormal = createDatabaseHelper(forMigration = false, srcNormalDb)
+            val newNormal = createDatabaseHelper(forMigration = true, destNormalDb)
+            try {
                 gridSizeMigrationLogic.migrateGrid(
                     srcDeviceState,
                     destDeviceState,
-                    openHelper,
-                    oldHelper.writableDatabase,
+                    newNormal,
+                    oldNormal.writableDatabase,
                     modelDelegate,
                 )
-            } else {
-                FileLog.e(
-                    TAG,
-                    ("Cannot migrate from source: " +
-                        srcDeviceState +
-                        " to destination: " +
-                        destDeviceState),
-                )
+            } finally {
+                newNormal.close()
+                oldNormal.close()
             }
-        } catch (e: Exception) {
-            resetLauncherDb(restoreEventLogger)
-            throw Exception("attemptMigrateDb: Failed to migrate grid", e)
-        } finally {
-            if (openHelper !== oldHelper) {
-                oldHelper.close()
+        } else {
+            destDeviceState.writeToPrefs(context)
+            modelDelegate.gridMigrationComplete(srcDeviceState, destDeviceState)
+        }
+
+        val newFree = FreeModeStore.freeDbName(destNormalDb)
+        if (!FreeModeStore.storeExists(context, newFree)) {
+            FreeModeStore.copyStore(context, oldHelper.writableDatabase, newFree)
+        }
+        val newFreeHelper = createDatabaseHelper(forMigration = false, newFree)
+        FreeModeStore.clampGridBounds(
+            newFreeHelper.writableDatabase,
+            destDeviceState.columns,
+            destDeviceState.rows,
+        )
+        openHelper = newFreeHelper
+    }
+
+    private fun migrateNormalAndCarryFreeLocked(
+        srcDeviceState: DeviceGridState,
+        destDeviceState: DeviceGridState,
+        gridSizeMigrationLogic: GridSizeMigrationLogic,
+        oldHelper: DatabaseHelper,
+        modelDelegate: ModelDelegate,
+    ) {
+        val destNormalDb = destDeviceState.dbFile
+        openHelper = createDatabaseHelper(forMigration = true, destNormalDb)
+        gridSizeMigrationLogic.migrateGrid(
+            srcDeviceState,
+            destDeviceState,
+            openHelper,
+            oldHelper.writableDatabase,
+            modelDelegate,
+        )
+        val oldFree = FreeModeStore.freeDbName(oldHelper.databaseName)
+        val newFree = FreeModeStore.freeDbName(destNormalDb)
+        if (
+            oldFree != newFree &&
+                FreeModeStore.storeExists(context, oldFree) &&
+                !FreeModeStore.storeExists(context, newFree)
+        ) {
+            val oldFreeHelper = createDatabaseHelper(forMigration = false, oldFree)
+            try {
+                FreeModeStore.copyStore(context, oldFreeHelper.writableDatabase, newFree)
+                val newFreeHelper = createDatabaseHelper(forMigration = false, newFree)
+                try {
+                    FreeModeStore.clampGridBounds(
+                        newFreeHelper.writableDatabase,
+                        destDeviceState.columns,
+                        destDeviceState.rows,
+                    )
+                } finally {
+                    newFreeHelper.close()
+                }
+            } catch (e: Exception) {
+                FileLog.e(TAG, "Failed to migrate free-layout store $oldFree to $newFree", e)
+            } finally {
+                oldFreeHelper.close()
             }
         }
     }
@@ -426,56 +563,56 @@ internal constructor(
      * Returns true if default favorites was loaded, false if a valid data already exists
      */
     @WorkerThread
-    @Synchronized
-    fun loadDefaultFavoritesIfNecessary(): Boolean {
-        if (prefs.get(emptyDbCreatedKey)) {
-            if (WorkspaceFreeMode.isFreeDb(openHelper.databaseName)) {
-                val count =
-                    android.database.DatabaseUtils.queryNumEntries(
-                        openHelper.readableDatabase,
-                        Favorites.TABLE_NAME,
-                    )
-                if (count > 0) {
-                    FileLog.d(TAG, "Skip default workspace, free-layout store has $count items")
-                    clearFlagEmptyDbCreated()
-                    return false
+    fun loadDefaultFavoritesIfNecessary(): Boolean =
+        lock.withLock {
+            if (prefs.get(emptyDbCreatedKey)) {
+                if (FreeModeStore.isFreeDb(openHelper.databaseName)) {
+                    val count =
+                        android.database.DatabaseUtils.queryNumEntries(
+                            openHelper.readableDatabase,
+                            Favorites.TABLE_NAME,
+                        )
+                    if (count > 0) {
+                        FileLog.d(TAG, "Skip default workspace, free-layout store has $count items")
+                        clearFlagEmptyDbCreated()
+                        return false
+                    }
                 }
-            }
-            Log.d(TAG, "loading default workspace")
+                Log.d(TAG, "loading default workspace")
 
-            val widgetHolder = openHelper.newLauncherWidgetHolder()
-            try {
-                var loader =
-                    layoutParserFactory.createExternalLayoutParser(widgetHolder, openHelper)
+                val widgetHolder = openHelper.newLauncherWidgetHolder()
+                try {
+                    var loader =
+                        layoutParserFactory.createExternalLayoutParser(widgetHolder, openHelper)
 
-                val usingExternallyProvidedLayout = loader != null
-                if (loader == null) {
-                    loader = getDefaultLayoutParser(widgetHolder)
-                }
+                    val usingExternallyProvidedLayout = loader != null
+                    if (loader == null) {
+                        loader = getDefaultLayoutParser(widgetHolder)
+                    }
 
-                // There might be some partially restored DB items, due to buggy restore logic in
-                // previous versions of launcher.
-                openHelper.createEmptyDB(openHelper.writableDatabase)
-                // Populate favorites table with initial favorites
-                if (
-                    (openHelper.loadFavorites(openHelper.writableDatabase, loader) <= 0) &&
-                        usingExternallyProvidedLayout
-                ) {
-                    // Unable to load external layout. Cleanup and load the internal layout.
+                    // There might be some partially restored DB items, due to buggy restore logic in
+                    // previous versions of launcher.
                     openHelper.createEmptyDB(openHelper.writableDatabase)
-                    openHelper.loadFavorites(
-                        openHelper.writableDatabase,
-                        getDefaultLayoutParser(widgetHolder),
-                    )
+                    // Populate favorites table with initial favorites
+                    if (
+                        (openHelper.loadFavorites(openHelper.writableDatabase, loader) <= 0) &&
+                            usingExternallyProvidedLayout
+                    ) {
+                        // Unable to load external layout. Cleanup and load the internal layout.
+                        openHelper.createEmptyDB(openHelper.writableDatabase)
+                        openHelper.loadFavorites(
+                            openHelper.writableDatabase,
+                            getDefaultLayoutParser(widgetHolder),
+                        )
+                    }
+                    clearFlagEmptyDbCreated()
+                    return true
+                } finally {
+                    widgetHolder.destroy()
                 }
-                clearFlagEmptyDbCreated()
-                return true
-            } finally {
-                widgetHolder.destroy()
             }
+            return false
         }
-        return false
-    }
 
     private fun getDefaultLayoutParser(widgetHolder: LauncherWidgetHolder): DefaultLayoutParser {
         return DefaultLayoutParser(

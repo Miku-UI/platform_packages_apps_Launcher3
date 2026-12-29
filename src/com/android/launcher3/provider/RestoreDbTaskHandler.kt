@@ -28,6 +28,7 @@ import com.android.launcher3.logging.FileLog
 import com.android.launcher3.logging.KnownIssuesLogger
 import com.android.launcher3.model.BgDataModel.ModificationSource.ModelTask
 import com.android.launcher3.model.DeviceGridState
+import com.android.launcher3.model.FreeModeStore
 import com.android.launcher3.model.ModelDbController
 import com.android.launcher3.model.ModelWriterFactory
 import com.android.launcher3.model.scheduleTransactionSuspending
@@ -52,6 +53,8 @@ constructor(
     private val restoreEventLogger: LauncherRestoreEventLogger,
     private val factory: RestoreDbTask.Factory,
 ) {
+
+    fun isPending(): Boolean = restoreStateManager.isPending()
 
     fun create(): Consumer<ModelDbController> {
         if (!restoreStateManager.isPending()) {
@@ -128,6 +131,10 @@ constructor(
             .forEach { dbName: String ->
                 if (context.deleteDatabase(dbName)) {
                     FileLog.d(TAG, "Removed old grid db file: $dbName")
+                }
+                val freeDbName = FreeModeStore.freeDbName(dbName)
+                if (context.deleteDatabase(freeDbName)) {
+                    FileLog.d(TAG, "Removed old free db file: $freeDbName")
                 }
             }
     }

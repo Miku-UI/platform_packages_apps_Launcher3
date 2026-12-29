@@ -44,6 +44,7 @@ import com.android.launcher3.model.data.WorkspaceItemInfo
 import com.android.launcher3.model.tasks.CacheDataUpdatedTask
 import com.android.launcher3.pm.UserCache
 import com.android.launcher3.util.DaggerSingletonTracker
+import com.android.launcher3.util.Executors.MAIN_EXECUTOR
 import com.android.launcher3.util.Executors.MODEL_EXECUTOR
 import com.android.launcher3.util.PackageUserKey
 import com.android.launcher3.views.ActivityContext
@@ -114,9 +115,23 @@ constructor(
         }
     }
 
+    private val freeModePrefListener = LauncherPrefChangeListener { key ->
+        if (key == LauncherPrefs.WORKSPACE_FREE_MODE_KEY) {
+            MODEL_EXECUTOR.execute {
+                modelDbController.switchActiveStore()
+                MAIN_EXECUTOR.execute { reloadIfActive("workspace_free_mode") }
+            }
+        }
+    }
+
     init {
         if (!dbFileName.isNullOrEmpty()) {
             initializer.initialize(this)
+        }
+        val prefs = LauncherPrefs.get(context)
+        prefs.addListener(freeModePrefListener, LauncherPrefs.WORKSPACE_FREE_MODE)
+        lifecycle.addCloseable {
+            prefs.removeListener(freeModePrefListener, LauncherPrefs.WORKSPACE_FREE_MODE)
         }
         lifecycle.addCloseable { destroy() }
         modelDelegate.init(this, mBgAllAppsList, mBgDataModel)
